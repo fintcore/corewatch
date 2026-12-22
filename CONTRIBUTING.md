@@ -59,6 +59,8 @@ Common ones: ✨ feature, 🐛 fix, ♻️ refactor, ✅ tests, 📝 docs, 🏷�
 
 Keep each commit focused on one change.
 
+The `commit-msg` hook in `.githooks/` rejects subjects that don't follow this format (gitmoji, English, imperative, capitalized, no trailing period). `npm install` turns it on (`prepare` runs `git config core.hooksPath .githooks`); to turn it on by hand, run that command once. Merge, revert and `fixup!` commits are allowed.
+
 ## Pull requests
 
 - Add or update tests for any behavior change.

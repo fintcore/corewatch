@@ -85,7 +85,7 @@ Apps that consume the package through `file:` use `dist/`, so rebuild after chan
 
 ## Commits
 
-Gitmoji + English imperative subject (`✨ Add ...`, `🐛 Fix ...`, `✅ Cover ...`). One focused change per commit. See CONTRIBUTING.md.
+Gitmoji + English imperative subject (`✨ Add ...`, `🐛 Fix ...`, `✅ Cover ...`). One focused change per commit. See CONTRIBUTING.md. The `.githooks/commit-msg` hook enforces the format.
 
 ## Known gotchas
 

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Rejects commit subjects that are not "<gitmoji> <English imperative subject>". See .githooks/commit-msg.cjs.
+exec node "$(dirname "$0")/commit-msg.cjs" "$1"
