@@ -212,12 +212,12 @@ describe('React Native adapter', () => {
     const fiber = {
       memoizedProps: {},
       elementType: 'RCTView',
-      return: { memoizedProps: { accessibilityLabel: 'Pagar' }, elementType: { name: 'Pressable' }, return: { memoizedProps: {}, elementType: PayButton } },
+      return: { memoizedProps: { accessibilityLabel: 'Saldo de Ana', testID: 'pay-4' }, elementType: { name: 'Pressable' }, return: { memoizedProps: {}, elementType: PayButton } },
     };
     const root = renderer.root.findByType('View');
     act(() => root.props.onTouchStart({ _targetInst: fiber }));
     CoreWatch.captureMessage('after tap');
 
-    expect(sent[0].breadcrumbs.find((c) => c.category === 'ui.touch')).toMatchObject({ message: 'PayButton "Pagar"' });
+    expect(sent[0].breadcrumbs.find((c) => c.category === 'ui.touch')).toMatchObject({ message: 'PayButton "pay-*"' });
   });
 });

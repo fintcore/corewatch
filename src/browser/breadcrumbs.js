@@ -5,6 +5,9 @@
  * capture loop.
  */
 
+import { createKeyMatcher, sanitize } from '../core/sanitize.js';
+import { MASK, cleanText, cleanUrl, maskDigits } from '../core/scrub.js';
+
 const flags = {
   console: false,
   fetch: false,
@@ -27,10 +30,7 @@ export function installConsoleBreadcrumbs(client) {
         client.addBreadcrumb({
           category: 'console',
           level: level === 'warn' ? 'warning' : 'error',
-          message: args
-            .map((a) => (typeof a === 'string' ? a : safeString(a)))
-            .join(' ')
-            .slice(0, 500),
+          message: describeArgs(client, args).slice(0, 500),
         });
       } catch (_) {
         /* noop */
@@ -41,6 +41,34 @@ export function installConsoleBreadcrumbs(client) {
   /* eslint-enable no-console */
 }
 
+const scrubs = (client) => !(client.config && client.config.sanitize === false);
+
+/** Objects are scrubbed while they still have keys; as text they would only have values. */
+function describeArgs(client, args) {
+  if (!scrubs(client)) return args.map(safeString).join(' ');
+
+  const denyKeys = client.config && client.config.denyKeys;
+  const isSensitive = createKeyMatcher(denyKeys);
+  const text = args.map((arg, i) => {
+    // console.error('password', value)
+    const label = args[i - 1];
+    if (typeof label === 'string' && /^\s*[\w-]{1,40}\s*[:=]?\s*$/.test(label) && isSensitive(label)) return MASK;
+    if (arg instanceof Error) return safeString(arg);
+    return safeString(sanitize(arg, denyKeys));
+  }).join(' ');
+  return cleanText(text, isSensitive);
+}
+
+/** What fetch() and XHR accept as a URL: string, URL or Request. */
+function describeUrl(client, input) {
+  try {
+    const url = typeof input === 'string' ? input : String((input && (input.url || input.href)) || input || '');
+    return scrubs(client) ? cleanUrl(url) : url;
+  } catch (_) {
+    return '';
+  }
+}
+
 /* -------------------------------------------------------------------- fetch */
 export function installFetchBreadcrumbs(client) {
   if (flags.fetch || typeof window === 'undefined' || !window.fetch) return;
@@ -49,7 +77,7 @@ export function installFetchBreadcrumbs(client) {
   const original = window.fetch;
   window.fetch = function patched(input, init) {
     const method = (init && init.method) || (input && input.method) || 'GET';
-    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    const url = describeUrl(client, input);
     const start = Date.now();
 
     return original.apply(this, arguments).then(
@@ -88,7 +116,7 @@ export function installXhrBreadcrumbs(client) {
     if (meta) {
       meta.start = Date.now();
       this.addEventListener('loadend', () => {
-        record(client, meta.method, meta.url, this.status, Date.now() - meta.start, this.status === 0);
+        record(client, meta.method, describeUrl(client, meta.url), this.status, Date.now() - meta.start, this.status === 0);
       });
     }
     return send.apply(this, arguments);
@@ -135,15 +163,20 @@ export function installDomBreadcrumbs(client) {
   );
 }
 
+/**
+ * Developer-written attributes only. The visible text is never recorded: in a
+ * table or a list it is customer data. Add `data-corewatch="Pay"` to name an element.
+ */
 function describeElement(el) {
   if (!el || !el.tagName) return 'unknown';
   const tag = el.tagName.toLowerCase();
-  const id = el.id ? `#${el.id}` : '';
+  const id = el.id && typeof el.id === 'string' ? `#${maskDigits(el.id.slice(0, 80))}` : '';
   const cls = el.className && typeof el.className === 'string'
-    ? `.${ el.className.trim().split(/\s+/).slice(0, 2).join('.')}`
+    ? `.${maskDigits(el.className.trim().split(/\s+/).slice(0, 2).join('.').slice(0, 80))}`
     : '';
-  const text = (el.innerText || el.textContent || '').trim().slice(0, 40);
-  return `${tag}${id}${cls}${text ? ` "${text}"` : ''}`;
+  const named = typeof el.closest === 'function' ? el.closest('[data-corewatch]') : null;
+  const label = named ? String(named.getAttribute('data-corewatch') || '').slice(0, 40) : '';
+  return `${tag}${id}${cls}${label ? ` "${label}"` : ''}`;
 }
 
 /* ------------------------------------------------------------------ history */
@@ -154,8 +187,9 @@ export function installHistoryBreadcrumbs(client) {
   const push = window.history.pushState;
   const replace = window.history.replaceState;
 
-  function crumb(to) {
+  function crumb(target) {
     try {
+      const to = describeUrl(client, target);
       client.addBreadcrumb({
         category: 'navigation',
         level: 'info',
@@ -171,13 +205,13 @@ export function installHistoryBreadcrumbs(client) {
 
   if (typeof push === 'function') {
     window.history.pushState = function patched(state, title, url) {
-      if (url) crumb(String(url));
+      if (url) crumb(url);
       return push.apply(this, arguments);
     };
   }
   if (typeof replace === 'function') {
     window.history.replaceState = function patched(state, title, url) {
-      if (url) crumb(String(url));
+      if (url) crumb(url);
       return replace.apply(this, arguments);
     };
   }
