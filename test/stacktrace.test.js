@@ -39,6 +39,21 @@ describe('parseStack', () => {
     ]);
   });
 
+  it('keeps parentheses in paths and frames without a position', () => {
+    expect(parseStack('at Page (http://a.io/(group)/page.js:3:4)\nat Foo.bar [as baz] (http://a.io/x.js:1:2)')).toEqual([
+      { function: 'Page', filename: 'http://a.io/(group)/page.js', lineno: 3, colno: 4 },
+      { function: 'Foo.bar [as baz]', filename: 'http://a.io/x.js', lineno: 1, colno: 2 },
+    ]);
+  });
+
+  it('stays fast with very long lines', () => {
+    const gap = ' '.repeat(2000);
+    const lines = [`at a${gap}(${gap})x`, `at ${'('.repeat(2000)}`, '@'.repeat(2000), `${':1'.repeat(1000)}x`, '@'.repeat(500000)];
+    const start = Date.now();
+    lines.forEach((line) => parseStack(Array(100).fill(line).join('\n')));
+    expect(Date.now() - start).toBeLessThan(500);
+  });
+
   it('returns an empty list for missing or non-string stacks', () => {
     expect(parseStack(undefined)).toEqual([]);
     expect(parseStack(42)).toEqual([]);
@@ -54,6 +69,11 @@ describe('normalizeError', () => {
     expect(out.type).toBe('RangeError');
     expect(out.value).toBe('Invalid time value');
     expect(out.stack.length).toBeGreaterThan(0);
+  });
+
+  it('does not read frames from the lines of the message', () => {
+    const err = new Error('bad input\n    at Ana Lopez (http://x.io/a.js:1:2)');
+    expect(normalizeError(err).stack.some((frame) => frame.function === 'Ana Lopez')).toBe(false);
   });
 
   it('wraps thrown non-errors', () => {
