@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sanitize } from '../src/core/sanitize.js';
+import { DEFAULT_DENY_KEYS, sanitize, sanitizeEvent } from '../src/core/sanitize.js';
 import { cleanUrl } from '../src/core/scrub.js';
 
 describe('text scrubbing', () => {
@@ -97,5 +97,12 @@ describe('sanitize values', () => {
     const start = Date.now();
     ['eyJ-', 'eyJa.', '1 ', 'a@', '<a>', '"a":', 'data:a/', 'http://a@', 'a=b&'].forEach((part) => sanitize(part.repeat(8192)));
     expect(Date.now() - start).toBeLessThan(1000);
+  });
+
+  it('keeps the event id of a repeat report, whatever digits it has', () => {
+    const firstEventId = '1a2c37e5f2c98af12a64190082500000';
+    const scrub = (extra) => sanitizeEvent({ extra }, DEFAULT_DENY_KEYS).extra;
+    expect(scrub({ repeated: { occurrences: 2, firstEventId } })).toEqual({ repeated: { occurrences: 2, firstEventId } });
+    expect(scrub({ repeated: { firstEventId: '032180000118359719' } }).repeated.firstEventId).toBe('[Filtered]');
   });
 });

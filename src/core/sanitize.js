@@ -252,6 +252,18 @@ function sanitizeException(exception, denyKeys) {
   };
 }
 
+const EVENT_ID_RE = /^[0-9a-f]{32}$/;
+
+/** The id the SDK gave to the first repeated event can look like a long number: keep it. */
+function sanitizeExtra(extra, denyKeys) {
+  const out = sanitize(extra, denyKeys);
+  const id = extra && extra.repeated && extra.repeated.firstEventId;
+  if (typeof id === 'string' && EVENT_ID_RE.test(id) && out.repeated && typeof out.repeated === 'object') {
+    out.repeated.firstEventId = id;
+  }
+  return out;
+}
+
 /** Scrubs every part of an event that can hold user data. Field names never change. */
 export function sanitizeEvent(event, denyKeys) {
   return {
@@ -261,7 +273,7 @@ export function sanitizeEvent(event, denyKeys) {
     context: sanitize(event.context, denyKeys),
     user: sanitizeUser(event.user, denyKeys),
     tags: sanitize(event.tags, denyKeys),
-    extra: sanitize(event.extra, denyKeys),
+    extra: sanitizeExtra(event.extra, denyKeys),
     breadcrumbs: sanitize(event.breadcrumbs, denyKeys),
   };
 }
