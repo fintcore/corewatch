@@ -19,8 +19,9 @@ src/
     event.js               buildEvent(): the event contract. Keep it stable.
     scope.js               user / tags / extra / breadcrumbs (ring buffer).
     stacktrace.js          V8 and Gecko/Safari stack parser → { function, filename, lineno, colno }.
-    sanitize.js            Masks sensitive keys with "[Filtered]"; tracks ancestors to cut cycles.
-    dedupe.js              Drops repeated signatures (ring of 30).
+    sanitize.js            Masks sensitive keys with "[Filtered]"; tracks ancestors to cut cycles. sanitizeEvent() covers the whole event.
+    scrub.js               Masks sensitive values inside texts and URLs. Same rules as react-native-corewatch.
+    dedupe.js              Counts repeats in a 60 s window (ring of 30) and reports the total.
     sdk.js                 SDK name/version (version must match package.json; a test enforces it).
     index.js               `@dynamicore/corewatch/core` entry for adapter authors.
   native/                  React Native adapter (Expo and bare). Imports react-native; never imported by the web entry.
@@ -28,7 +29,7 @@ src/
     context.js             OS, device, screen, engine, app info (expo-application/expo-constants, optional requires), route.
     globalHandlers.js      ErrorUtils handler (chains RN's; fatal waits for flush) + Hermes/JSC rejection tracking.
     navigation.js          registerNavigationContainer(ref): route-name breadcrumbs, current route in context.
-    touch.js               ui.touch breadcrumbs from the event fiber (accessibilityLabel/testID/nativeID).
+    touch.js               ui.touch breadcrumbs from the event fiber (testID/nativeID, never accessibilityLabel).
     components.js          ErrorBoundary/withErrorBoundary with native fallback, wrap(App).
   browser/                 Browser platform adapter.
     index.js               browserPlatform: { name, getContext, defaultTransports, setup }.
@@ -53,10 +54,10 @@ docs/                      User documentation.
 1. `config.enabled` false → drop.
 2. `buildEvent()` merges error/message + config (project, release, environment) + scope snapshot + extra + `getContext()` from the platform.
 3. `ignoreErrors` (substring or RegExp on `event.message`).
-4. Dedupe (level + type + value + message + top 3 frames).
-5. `sampleRate`.
-6. `sanitize` on `user`, `extra`, `tags`, `breadcrumbs`. `context` and `exception` are **not** scrubbed.
-7. `beforeSend(event)`; returning `null` drops it.
+4. `sampleRate`; never applied to `error` or `fatal`.
+5. Dedupe (level + type + value + message + top 3 frames + the capture's own extra, or the same Error object). Repeats are counted and reported once in `extra.repeated`.
+6. `sanitizeEvent`: `message`, `exception`, `context`, `user`, `extra`, `tags`, `breadcrumbs`. `user.id` and `user.username` are kept.
+7. `beforeSend(event)`; returning `null` drops it. Its result is scrubbed again.
 8. Dispatch to every transport; transport errors are swallowed.
 
 Returns the `eventId` or `null`. The event shape is documented in `docs/event-schema.md`; do not rename fields.
@@ -64,7 +65,8 @@ Returns the `eventId` or `null`. The event shape is documented in `docs/event-sc
 ## Non-negotiable rules
 
 - **Never throw into the host app.** Wrap everything in `try/catch`.
-- **No PII or credentials to a transport.** New fields that can hold user data go through `sanitize`. The default deny list includes Mexican identifiers (`curp`, `rfc`, `clabe`); matching is lower-case substring.
+- **No PII or credentials to a transport.** New fields that can hold user data go through `sanitize`. The default deny list includes Mexican identifiers (`curp`, `rfc`, `clabe`); matching is by normalized substring. Values are scrubbed by content in `scrub.js`; keep its patterns bounded and free of lookbehind (old Safari).
+- **An event leaves the HTTP queue only after an answer**, and never travels with another user's token.
 - **No side effects on import.** Patches and listeners are installed only in a platform's `setup()` (called by `init()`).
 - **`src/core` is platform-agnostic.** Runtime code goes in an adapter folder.
 - **Legacy compatible.** Babel targets the `browserslist` in `package.json`; JSX uses the classic runtime, so files with JSX import `React` explicitly. Works on React 16.8+.
@@ -89,13 +91,12 @@ Gitmoji + English imperative subject (`✨ Add ...`, `🐛 Fix ...`, `✅ Cover 
 
 ## Known gotchas
 
-- **Dedupe has no time window.** A signature stays until 30 newer distinct signatures arrive, so the same error later in the session is not re-reported.
 - **Redux before `init()`.** If the store is created before `init()`, each dispatch logs `[CoreWatch] called before init(); ignored.` Import the instrument file first.
 - `attachState: true` stores the whole Redux state on every action (scrubbed only at capture). Use `stateTransformer`.
 - Substring matching over-masks (`auth` masks `author`, `session` masks `sessionCount`).
 - The default `ErrorBoundary` fallback is unstyled Spanish text rendered with DOM elements.
 - `httpTransport` adds `visibilitychange`/`pagehide` listeners when created and never removes them.
-- `sendBeacon` cannot send the `Authorization` header, so page-exit flushes use `fetch` with `keepalive` (~64 KB total). Huge events can be lost then.
+- `sendBeacon` cannot send the `Authorization` header, so page-exit flushes use `fetch` with `keepalive` (~64 KB total). What does not fit goes as a normal request, which the browser can cancel.
 - On React Native, Metro must resolve the native entry (react-native condition/field). If a project forces the browser entry, its `setup()` fails (no `window.addEventListener`); the hub catches it, so `init()` does not crash, but nothing is captured automatically.
 - React Native events are kept in memory only: no offline persistence yet. Native (non-JS) crashes are not captured.
 - In React Native dev builds, LogBox shows render errors even when an ErrorBoundary caught them; the fallback is underneath.

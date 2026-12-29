@@ -36,6 +36,8 @@ type Resolvable<T> = T | (() => T | null | undefined);
 /** HTTP transport for the DynamiCore API. React Native has no localStorage session: pass `authorization`. */
 export function createHttpTransport(options: {
   authorization: Resolvable<string>;
+  /** Who the token belongs to. Default: its `sub` claim. Set it when the token is not a JWT. */
+  identity?: Resolvable<string>;
   baseUrl?: string;
   path?: string;
   url?: string;

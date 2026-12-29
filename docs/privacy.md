@@ -4,37 +4,40 @@ CoreWatch is built so that credentials and personal data do not reach your trans
 
 ## What is scrubbed
 
-Before an event is sent, the values of sensitive keys in `user`, `extra`, `tags` and `breadcrumbs` (including breadcrumb `data` and the Redux state) are replaced with `"[Filtered]"`.
+Before an event is sent, `message`, `exception`, `context`, `user`, `extra`, `tags` and `breadcrumbs` (including the Redux state) are scrubbed in two ways. Masked values become `"[Filtered]"`.
 
-A key is sensitive when its lower-cased name **contains** any entry of the deny list:
+**By key.** The value of a sensitive key is masked whatever it holds. Keys are compared in lower case, without accents or separators (`X-Api-Key` = `apikey`), and a key is sensitive when it **contains** any entry of the deny list:
 
-```
-password, passwd, pwd, secret, token, access_token, refresh_token, authorization,
-auth, apikey, api_key, session, cookie, card, cardnumber, cvv, cvc, ssn,
-curp, rfc, clabe, email, phone, creditcard
-```
+- credentials: `password`, `passwd`, `pwd`, `passcode`, `passphrase`, `contrasena`, `secret`, `token`, `access_token`, `refresh_token`, `authorization`, `auth`, `apikey`, `api_key`, `privatekey`, `accesskey`, `encryptionkey`, `credential`, `signature`, `csrf`, `bearer`, `jwt`, `session`, `cookie`;
+- cards and accounts: `card`, `cardnumber`, `creditcard`, `tarjeta`, `cvv`, `cvc`, `codigoseguridad`, `codigoverificacion`, `clabe`, `cuentabeneficiario`, `cuentaordenante`, `accountnumber`, `numerocuenta`, `numerodecuenta`;
+- people: `email`, `correo`, `phone`, `telefono`, `celular`, `ssn`, `curp`, `rfc`, `fullname`, `firstname`, `lastname`, `surname`, `nombrecompleto`, `nombretitular`, `nombrebeneficiario`, `nombreordenante`, `nombrecliente`, `apellido`, `birthdate`, `dateofbirth`, `nacimiento`, `domicilio`.
 
-`curp`, `rfc` and `clabe` cover Mexican personal, tax and bank identifiers.
+`pin`, `nip`, `otp`, `cvv`, `cvc` and `iban` match as a whole word of the key (`nuevoNip`, `otp_code`, but not `shipping`). Other words are masked only as the whole key: `pan`, `iv`, `aes`, `clave`, card expiration fields, `address`, `street`, `direccion`, `calle`, `titular`.
+
+**By content.** These are masked anywhere in a text: card numbers, CLABE and other numbers of 13 digits or more, CURP, RFC, e-mail addresses, phone numbers with country code, JWTs, `Bearer` values and `password=...`-like assignments. Numbers of 15 digits or more are masked too. JSON and form bodies inside a string are filtered by key.
+
+**URLs** lose their credentials, query string and fragment. The route of a hash router (`#/clients`) is kept. Files embedded in a URL (`data:`) are replaced by `data:[omitted]`.
 
 Scrubbing also:
 
-- cuts circular references (`"[Circular]"`) and nesting deeper than 6 levels (`"[MaxDepth]"`);
-- keeps at most 100 items per array;
+- cuts circular references (`"[Circular]"`), nesting deeper than 6 levels (`"[MaxDepth]"`), texts over 8,192 characters and JSON strings over 32 KB;
+- keeps at most 100 items per array and 10,000 objects per field;
 - never mutates your objects (it works on a copy).
 
 ## What is not scrubbed
 
-- `event.message` and `event.exception` (error type, message and stack). Avoid putting personal data in error messages.
-- `event.context`: page URL, referrer, user agent, viewport and language. Query strings in URLs are sent as is.
-- Values under keys that do not match the deny list, for example `user.username`.
+- `user.id` and `user.username`: they are how your app chose to identify the user. Do not put an e-mail or a CURP there if you do not want it stored.
+- Names, amounts and other personal data in free text, or under keys that do not match (`name`, for example).
+- `project`, `release`, `environment`, `level` and `mechanism`.
 
-Use `beforeSend` for anything specific to your app:
+Clicks are recorded with the element's tag, `id` and classes, never its visible text. Digits in those names become `*`, so a PIN pad does not spell out what is typed. To give an element a readable name, add `data-corewatch="Pay"` to it or to a parent.
+
+Use `beforeSend` for anything specific to your app. It receives the scrubbed event, and what it returns is scrubbed again:
 
 ```js
 init({
   beforeSend(event) {
-    if (event.context?.url) event.context.url = event.context.url.split('?')[0]; // drop query strings
-    if (event.message) event.message = event.message.replace(/\b\d{16}\b/g, '[card]');
+    delete event.extra['redux.state'];
     return event;
   },
 });
@@ -48,9 +51,9 @@ import { init, DEFAULT_DENY_KEYS } from '@dynamicore/corewatch';
 init({ denyKeys: [...DEFAULT_DENY_KEYS, 'nss', 'birthdate'] });
 ```
 
-Matching is by substring, so it can over-match: `auth` also masks `author`, and `session` masks `sessionCount`. Rename those keys or remove the entry if that matters for you.
+Matching is by substring, so it can over-match: `auth` also masks `author`, and `session` masks `sessionCount`. Rename those keys or remove the entry if that matters for you. Content rules and whole-key words always apply.
 
-To turn scrubbing off completely (not recommended), set `sanitize: false`.
+To turn all scrubbing off (not recommended), set `sanitize: false`.
 
 ## Identifying users
 
@@ -60,3 +63,5 @@ Send a stable, non-personal identifier when you can:
 setUser({ id: user.id, role: user.role }); // good
 setUser({ id: user.id, email: user.email }); // email is scrubbed anyway
 ```
+
+Call `setUser(null)` on sign-out. When the user changes, the breadcrumbs are cleared, with the tags and extra data set since the previous sign-in, and the HTTP transport drops what it could not send for the previous user.
