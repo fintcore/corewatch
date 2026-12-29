@@ -4,7 +4,8 @@
  * hub/child-scope machinery — intentionally simple).
  */
 
-export function createScope(maxBreadcrumbs = 50) {
+export function createScope(limit = 50) {
+  const maxBreadcrumbs = limit >= 0 ? limit : 50; // also rejects NaN
   let user = null;
   const tags = {};
   const extra = {};
@@ -39,7 +40,7 @@ export function createScope(maxBreadcrumbs = 50) {
         ...crumb,
       });
       // Ring buffer: keep only the most recent N.
-      while (breadcrumbs.length > Math.max(0, maxBreadcrumbs)) breadcrumbs.shift();
+      while (breadcrumbs.length > maxBreadcrumbs) breadcrumbs.shift();
     },
     getBreadcrumbs() {
       return breadcrumbs.slice();

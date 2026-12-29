@@ -203,4 +203,13 @@ describe('createClient', () => {
       expect(sent[0].extra.password).toBe('[Filtered]');
     });
   });
+
+  it('keeps the breadcrumbs bounded when maxBreadcrumbs is not a valid number', () => {
+    [NaN, -1, null].forEach((maxBreadcrumbs) => {
+      const { client, sent } = setup({ maxBreadcrumbs });
+      for (let i = 0; i < 60; i += 1) client.addBreadcrumb({ message: `b${i}` });
+      client.captureMessage('a');
+      expect(sent[0].breadcrumbs.length).toBeLessThanOrEqual(50);
+    });
+  });
 });

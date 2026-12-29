@@ -32,6 +32,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `fetch(new URL(...))` breadcrumbs include the URL.
 - `ignoreErrors` works with expressions that have the `g` or `y` flag.
 - Options passed as `undefined` keep their default value, and only `sanitize: false` turns scrubbing off.
+- `maxQueue` and `maxBreadcrumbs` fall back to their default when they are not valid numbers.
 - Entries of `denyKeys` match whatever their case.
 - Long error messages no longer slow down stack parsing, and their lines are not read as frames.
 - The Redux state is removed from events when `stateTransformer` returns `undefined` or fails.

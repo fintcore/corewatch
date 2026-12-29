@@ -140,10 +140,12 @@ export function toCrudPayload(event, cfg) {
 }
 
 export function createHttpTransport(options = {}) {
-  const cfg = {
-    ...DEFAULTS,
-    ...options,
-  };
+  const cfg = { ...DEFAULTS };
+  Object.keys(options || {}).forEach((key) => {
+    if (options[key] !== undefined) cfg[key] = options[key];
+  });
+  // Without a valid limit the queue would grow for as long as there is no session.
+  if (!(cfg.maxQueue >= 0)) cfg.maxQueue = DEFAULTS.maxQueue;
   const endpoint = cfg.url || `${String(cfg.baseUrl || '').replace(/\/+$/, '')}${cfg.path}`;
 
   // Keep the native fetch: the breadcrumbs integration patches window.fetch after this runs.
@@ -325,7 +327,7 @@ export function createHttpTransport(options = {}) {
 
   /** Makes room without touching what is being sent: oldest non-error first, then the oldest. */
   function trim() {
-    while (queue.length > Math.max(0, cfg.maxQueue)) {
+    while (queue.length > cfg.maxQueue) {
       const idle = queue.filter((item) => !item.sending && !item.leaving);
       const victim = idle.find((item) => !item.critical) || idle[0];
       if (!victim) return;

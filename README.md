@@ -30,7 +30,7 @@
 
 ---
 
-CoreWatch captures what breaks in your frontend (uncaught errors, unhandled promise rejections, React render crashes, failed resources) together with the trail of what the user did before it happened. Every event is scrubbed of credentials and personal data before it leaves the SDK, and is delivered through transports you control.
+CoreWatch captures what breaks in your frontend (uncaught errors, unhandled promise rejections, React render crashes, failed resources) together with the trail of what the user did before it happened. Known credentials and personal data are masked before an event leaves the SDK ([what is covered](./docs/privacy.md)), and events are delivered through transports you control.
 
 It was built at [DynamiCore](https://dynamicore.io) to monitor production fintech apps that run on legacy and modern React stacks alike.
 

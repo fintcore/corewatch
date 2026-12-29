@@ -255,4 +255,16 @@ describe('createHttpTransport', () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(fetchMock).toHaveBeenCalledOnce();
   });
+
+  it('keeps the queue bounded when maxQueue is not a valid number', async () => {
+    for (const maxQueue of [undefined, NaN, 'many', -1]) {
+      fetchMock.mockClear();
+      let token = null;
+      const transport = createHttpTransport({ authorization: () => token, maxQueue });
+      for (let i = 0; i < 120; i += 1) transport.send(makeEvent(`e${i}`));
+      token = 't';
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(fetchMock).toHaveBeenCalledTimes(100);
+    }
+  });
 });
