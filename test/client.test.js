@@ -122,4 +122,41 @@ describe('createClient', () => {
     expect(() => client.captureMessage('x')).not.toThrow();
     expect(client.captureMessage('y')).toBeNull();
   });
+
+  it('scrubs message, exception, context and breadcrumb text', () => {
+    const { client, sent } = setup({}, {
+      getContext: () => ({ url: 'https://app.io/reset?code=123', referrer: 'https://app.io/?token=1' }),
+    });
+    client.addBreadcrumb({ message: 'GET /x?token=1', data: { url: 'https://api.io/x?token=1' } });
+    client.captureException(new Error('CLABE 032180000118359719 rejected'), { body: '{"password":"p","id":1}' });
+
+    const [event] = sent;
+    expect(event.message).toBe('Error: CLABE [Filtered] rejected');
+    expect(event.exception).toMatchObject({ type: 'Error', value: 'CLABE [Filtered] rejected' });
+    expect(event.context).toEqual({ url: 'https://app.io/reset', referrer: 'https://app.io/' });
+    expect(event.extra.body).toBe('{"password":"[Filtered]","id":1}');
+    expect(event.breadcrumbs[0]).toMatchObject({ message: 'GET /x', data: { url: 'https://api.io/x' } });
+  });
+
+  it('scrubs what beforeSend adds but keeps user.id and user.username', () => {
+    const { client, sent } = setup({
+      beforeSend: (event) => ({
+        ...event,
+        user: { id: 32180000118359719, username: 'ana@example.com', email: 'ana@example.com' },
+        extra: { note: 'card 4111111111111111' },
+      }),
+    });
+    client.captureMessage('m');
+
+    expect(sent[0].user).toEqual({ id: 32180000118359719, username: 'ana@example.com', email: '[Filtered]' });
+    expect(sent[0].extra.note).toBe('card [Filtered]');
+  });
+
+  it('keeps scrubbing on unless sanitize is false', () => {
+    [undefined, null].forEach((value) => {
+      const { client, sent } = setup({ sanitize: value });
+      client.captureMessage('a', 'info', { password: 'x' });
+      expect(sent[0].extra.password).toBe('[Filtered]');
+    });
+  });
 });

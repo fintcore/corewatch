@@ -7,7 +7,7 @@
 import { createScope } from './scope.js';
 import { createDeduper } from './dedupe.js';
 import { buildEvent } from './event.js';
-import { sanitize, DEFAULT_DENY_KEYS } from './sanitize.js';
+import { sanitizeEvent, DEFAULT_DENY_KEYS } from './sanitize.js';
 import { SDK } from './sdk.js';
 
 export const DEFAULT_CONFIG = {
@@ -47,10 +47,12 @@ function defaultContext() {
  * @param {() => object} [options.getContext]  platform runtime context (browser, React Native, Node...)
  */
 export function createClient(userConfig, transports, options = {}) {
-  const config = {
-    ...DEFAULT_CONFIG,
-    ...(userConfig || {}), 
-  };
+  const config = { ...DEFAULT_CONFIG };
+  Object.keys(userConfig || {}).forEach((key) => {
+    // `{ sanitize: options.sanitize }` with nothing set must keep the default.
+    if (userConfig[key] !== undefined) config[key] = userConfig[key];
+  });
+  if (config.sanitize !== false) config.sanitize = true;
   const scope = createScope(config.maxBreadcrumbs);
   const deduper = createDeduper();
   const activeTransports = transports || [];
@@ -104,12 +106,7 @@ export function createClient(userConfig, transports, options = {}) {
         return null;
       }
 
-      if (config.sanitize) {
-        event.user = sanitize(event.user, config.denyKeys);
-        event.extra = sanitize(event.extra, config.denyKeys);
-        event.tags = sanitize(event.tags, config.denyKeys);
-        event.breadcrumbs = sanitize(event.breadcrumbs, config.denyKeys);
-      }
+      if (config.sanitize) event = sanitizeEvent(event, config.denyKeys);
 
       if (typeof config.beforeSend === 'function') {
         event = config.beforeSend(event);
@@ -117,6 +114,8 @@ export function createClient(userConfig, transports, options = {}) {
           log('dropped by beforeSend');
           return null;
         }
+        // The hook can add data.
+        if (config.sanitize) event = sanitizeEvent(event, config.denyKeys);
       }
 
       dispatch(event);
