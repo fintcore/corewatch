@@ -39,6 +39,11 @@ function matchesIgnore(message, patterns) {
 
 const isCritical = (event) => event.level === 'error' || event.level === 'fatal';
 
+function userKey(user) {
+  if (!user || typeof user !== 'object') return user || null;
+  return user.id != null ? user.id : user.username || null;
+}
+
 /** Minimal context when no platform adapter provides one. */
 function defaultContext() {
   return { sdk: SDK, timestamp: new Date().toISOString() };
@@ -188,7 +193,22 @@ export function createClient(userConfig, transports, options = {}) {
     },
 
     addBreadcrumb: (crumb) => scope.addBreadcrumb(crumb),
-    setUser: (u) => scope.setUser(u),
+    setUser(user) {
+      const previous = userKey(scope.getUser());
+      if (previous !== null && previous !== userKey(user)) {
+        // Someone else from here on: close what belongs to the previous user first.
+        deduper.flush();
+        scope.endSession();
+      }
+      scope.setUser(user);
+      activeTransports.forEach((t) => {
+        try {
+          if (t && typeof t.setUser === 'function') t.setUser(user || null);
+        } catch (err) {
+          log('transport setUser failed', t && t.name, err);
+        }
+      });
+    },
     setTag: (k, v) => scope.setTag(k, v),
     setExtra: (k, v) => scope.setExtra(k, v),
   };

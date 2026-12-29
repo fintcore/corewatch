@@ -178,6 +178,24 @@ describe('createClient', () => {
     expect(sent[1].extra.repeated).toMatchObject({ occurrences: 4, firstEventId: sent[0].eventId });
   });
 
+  it('starts a clean breadcrumb trail when the user changes', () => {
+    const { client, sent } = setup();
+    client.addBreadcrumb({ message: 'before login' });
+    client.setTag('area', 'panel');
+    client.setUser({ id: 1 });
+    client.setExtra('order', 7);
+    client.setTag('tenant', 'a');
+    client.captureMessage('a');
+    client.setUser(null);
+    client.captureMessage('b');
+
+    expect(sent[0].breadcrumbs).toHaveLength(1);
+    expect(sent[1].breadcrumbs).toHaveLength(0);
+    expect(sent[0].extra).toEqual({ order: 7 });
+    expect(sent[1].extra).toEqual({});
+    expect(sent[1].tags).toEqual({ area: 'panel' });
+  });
+
   it('keeps scrubbing on unless sanitize is false', () => {
     [undefined, null].forEach((value) => {
       const { client, sent } = setup({ sanitize: value });

@@ -9,6 +9,11 @@ export function createScope(maxBreadcrumbs = 50) {
   const tags = {};
   const extra = {};
   const breadcrumbs = [];
+  // Tags and extra set while a user is known belong to that user; earlier ones, to the app.
+  const ownedTags = new Set();
+  const ownedExtra = new Set();
+
+  const own = (keys, key) => (user ? keys.add(key) : keys.delete(key));
 
   return {
     setUser(next) {
@@ -19,9 +24,12 @@ export function createScope(maxBreadcrumbs = 50) {
     },
     setTag(key, value) {
       tags[key] = value;
+      own(ownedTags, key);
     },
     setExtra(key, value) {
-      extra[key] = value;
+      if (value === undefined) delete extra[key];
+      else extra[key] = value;
+      own(ownedExtra, key);
     },
     addBreadcrumb(crumb) {
       breadcrumbs.push({
@@ -31,13 +39,21 @@ export function createScope(maxBreadcrumbs = 50) {
         ...crumb,
       });
       // Ring buffer: keep only the most recent N.
-      while (breadcrumbs.length > maxBreadcrumbs) breadcrumbs.shift();
+      while (breadcrumbs.length > Math.max(0, maxBreadcrumbs)) breadcrumbs.shift();
     },
     getBreadcrumbs() {
       return breadcrumbs.slice();
     },
     clearBreadcrumbs() {
       breadcrumbs.length = 0;
+    },
+    /** Forgets what was recorded for the current user. */
+    endSession() {
+      breadcrumbs.length = 0;
+      ownedTags.forEach((key) => delete tags[key]);
+      ownedExtra.forEach((key) => delete extra[key]);
+      ownedTags.clear();
+      ownedExtra.clear();
     },
     snapshot() {
       return {
