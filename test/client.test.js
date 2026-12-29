@@ -152,6 +152,32 @@ describe('createClient', () => {
     expect(sent[0].extra.note).toBe('card [Filtered]');
   });
 
+  it('never samples out errors or fatals', () => {
+    const { client, sent } = setup({ sampleRate: 0 });
+    client.captureException(new Error('kept'));
+    client.captureMessage('kept too', 'fatal');
+    client.captureMessage('sampled', 'warning');
+    expect(sent.map((e) => e.level)).toEqual(['error', 'fatal']);
+  });
+
+  it('keeps equal messages with different extra', () => {
+    const { client, sent } = setup();
+    client.captureMessage('Payment failed', 'error', { order: 1 });
+    client.captureMessage('Payment failed', 'error', { order: 2 });
+    client.captureMessage('Payment failed', 'error', { order: 2 });
+    expect(sent.map((e) => e.extra.order)).toEqual([1, 2]);
+  });
+
+  it('reports how many times an event was repeated', async () => {
+    const { client, sent } = setup();
+    for (let i = 0; i < 4; i += 1) client.captureMessage('loop', 'error');
+    await client.flush();
+
+    expect(sent).toHaveLength(2);
+    expect(sent[1].message).toBe('loop');
+    expect(sent[1].extra.repeated).toMatchObject({ occurrences: 4, firstEventId: sent[0].eventId });
+  });
+
   it('keeps scrubbing on unless sanitize is false', () => {
     [undefined, null].forEach((value) => {
       const { client, sent } = setup({ sanitize: value });

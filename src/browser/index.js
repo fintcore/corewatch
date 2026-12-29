@@ -15,5 +15,7 @@ export const browserPlatform = {
     const integrations = config.integrations || {};
     if (integrations.globalHandlers !== false) installGlobalHandlers(client);
     installBreadcrumbs(client, integrations);
+    // Last chance to report what is still being counted or queued.
+    window.addEventListener('pagehide', () => client.flush());
   },
 };

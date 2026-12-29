@@ -1,13 +1,52 @@
 /**
- * Drops duplicate events fired in a short window (e.g. an error thrown inside
- * a render loop, or the same rejection bubbling twice). Keeps a small ring of
- * recent signatures.
+ * Collapses repeated events (an error thrown inside a render loop, or the same
+ * rejection bubbling twice). The first one is sent; the rest of the window is
+ * counted and reported once through `onRepeat`, so nothing disappears silently.
  */
 
 const RING_SIZE = 30;
+const WINDOW_MS = 60000;
+// The same event with ever-changing extra data (a counter, a date) must not flood the transports.
+const MAX_VARIANTS = 10;
 
-export function createDeduper() {
-  const recent = [];
+/** Short hash of the capture's own extra data; bounded so big objects stay cheap. */
+function hashExtra(extra) {
+  let hash = 5381;
+  let nodes = 0;
+  const add = (text) => {
+    for (let i = 0; i < text.length && i < 256; i += 1) hash = (hash * 33 + text.charCodeAt(i)) % 4294967296;
+  };
+  const walk = (value, depth) => {
+    nodes += 1;
+    if (nodes > 200) return;
+    if (value === null || typeof value !== 'object') {
+      add(`${typeof value}:${String(value)};`);
+      return;
+    }
+    if (depth > 3) return;
+    Object.keys(value).forEach((key) => {
+      add(`${key}=`);
+      walk(value[key], depth + 1);
+    });
+  };
+  try {
+    if (extra) walk(extra, 0);
+  } catch (_) {
+    /* hostile getter: what was read so far is enough */
+  }
+  return hash.toString(36);
+}
+
+/**
+ * @param {object} [options]
+ * @param {number} [options.windowMs]
+ * @param {(event: object, repeated: object) => void} [options.onRepeat] gets the last
+ *   repeated event and { occurrences, firstEventId, firstSeen, lastSeen } when a window closes
+ */
+export function createDeduper({ windowMs = WINDOW_MS, onRepeat } = {}) {
+  const entries = new Map(); // key -> { base, firstEventId, firstAt, lastAt, count, last }
+  const reported = new WeakMap(); // Error object -> key
+  let timer = null;
 
   function signature(event) {
     const ex = event.exception || {};
@@ -15,18 +54,90 @@ export function createDeduper() {
       .slice(0, 3)
       .map((f) => `${f.function}@${f.filename}:${f.lineno}`)
       .join('|');
-    return [event.level, ex.type, ex.value, event.message, topFrames]
-      .filter(Boolean)
-      .join('::');
+    return JSON.stringify([event.level, ex.type, ex.value, event.message, topFrames]);
+  }
+
+  const expired = (entry, now) => now < entry.firstAt || now - entry.firstAt >= windowMs;
+
+  function close(key) {
+    const entry = entries.get(key);
+    entries.delete(key);
+    if (!entry || !entry.count || typeof onRepeat !== 'function') return;
+    onRepeat(entry.last, {
+      occurrences: entry.count + 1,
+      firstEventId: entry.firstEventId,
+      firstSeen: new Date(entry.firstAt).toISOString(),
+      lastSeen: new Date(entry.lastAt).toISOString(),
+    });
+  }
+
+  function arm() {
+    if (timer || typeof onRepeat !== 'function' || typeof setTimeout === 'undefined') return;
+    const now = Date.now();
+    let next = Infinity;
+    entries.forEach((entry) => {
+      if (entry.count) next = Math.min(next, Math.min(entry.firstAt, now) + windowMs);
+    });
+    if (next === Infinity) return;
+    timer = setTimeout(() => {
+      timer = null;
+      const at = Date.now();
+      Array.from(entries.keys()).forEach((key) => {
+        if (expired(entries.get(key), at)) close(key);
+      });
+      arm();
+    }, Math.max(0, next - now));
+    // Node: a pending count must not keep the process alive.
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  }
+
+  function repeat(entry, event, now) {
+    entry.count += 1;
+    entry.lastAt = now;
+    entry.last = event;
+    arm();
+    return true;
   }
 
   return {
-    isDuplicate(event) {
-      const sig = signature(event);
-      if (recent.includes(sig)) return true;
-      recent.push(sig);
-      if (recent.length > RING_SIZE) recent.shift();
+    /**
+     * @param {object} event
+     * @param {object} [source]
+     * @param {*} [source.error]  original thrown value: the same object is the same occurrence
+     * @param {object} [source.extra]  extra data given to this capture (not the scope's)
+     */
+    isDuplicate(event, { error, extra } = {}) {
+      const now = Date.now();
+      const isObject = error !== null && typeof error === 'object';
+
+      const known = isObject ? entries.get(reported.get(error)) : null;
+      if (known && !expired(known, now)) return repeat(known, event, now);
+
+      const base = signature(event);
+      const key = `${base}#${hashExtra(extra)}`;
+      const same = entries.get(key);
+      if (same && !expired(same, now)) {
+        if (isObject) reported.set(error, key);
+        return repeat(same, event, now);
+      }
+      if (same) close(key);
+
+      const variants = Array.from(entries.values()).filter((entry) => entry.base === base && !expired(entry, now));
+      if (variants.length >= MAX_VARIANTS) return repeat(variants[variants.length - 1], event, now);
+
+      entries.set(key, { base, firstEventId: event.eventId, firstAt: now, lastAt: now, count: 0, last: null });
+      if (isObject) reported.set(error, key);
+      while (entries.size > RING_SIZE) close(entries.keys().next().value);
       return false;
+    },
+
+    /** Reports pending counts now (the page is going away, or the user changed). */
+    flush() {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      Array.from(entries.keys()).forEach((key) => {
+        if (entries.get(key).count) close(key);
+      });
     },
   };
 }
