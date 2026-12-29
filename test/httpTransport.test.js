@@ -146,4 +146,113 @@ describe('createHttpTransport', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls.every(([, init]) => init.keepalive)).toBe(true);
   });
+
+  const sentValues = () => fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body).exception_value);
+  const jwt = (sub, exp = 1) => `h.${btoa(JSON.stringify({ sub, exp })).replace(/=+$/, '')}.s`;
+
+  it('does not lose another event when the queue overflows during a request', async () => {
+    let respond;
+    fetchMock.mockImplementationOnce(() => new Promise((resolve) => { respond = resolve; }));
+    const transport = createHttpTransport({ authorization: 't', maxQueue: 2 });
+    transport.send(makeEvent('a'));
+    await vi.advanceTimersByTimeAsync(2000); // 'a' is in flight
+    ['b', 'c'].forEach((m) => transport.send(makeEvent(m)));
+    respond({ ok: true, status: 200 });
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(sentValues()).toEqual(['a', 'c']);
+  });
+
+  it('does not lose another event when flush(true) runs during a request', async () => {
+    let respond;
+    fetchMock.mockImplementationOnce(() => new Promise((resolve) => { respond = resolve; }));
+    const transport = createHttpTransport({ authorization: 't' });
+    transport.send(makeEvent('a'));
+    await vi.advanceTimersByTimeAsync(2000);
+    await transport.flush(true);
+    transport.send(makeEvent('b'));
+    respond({ ok: true, status: 200 });
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(sentValues()).toEqual(['a', 'a', 'b']); // the API deduplicates by event_id
+  });
+
+  it('keeps events queued when flush(true) fails and sends them later', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('offline')).mockRejectedValueOnce(new TypeError('offline'));
+    const transport = createHttpTransport({ authorization: 't' });
+    transport.send(makeEvent('a'));
+    transport.send(makeEvent('b'));
+    await transport.flush(true);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(sentValues()).toEqual(['a', 'b', 'a', 'b']);
+  });
+
+  it('evicts info events before errors', async () => {
+    const transport = createHttpTransport({ authorization: 't', maxQueue: 2 });
+    transport.send(makeEvent('error'));
+    transport.send({ ...makeEvent('info'), level: 'info' });
+    transport.send(makeEvent('error 2'));
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(sentValues()).toEqual(['error', 'error 2']);
+  });
+
+  it('waits for a new token after a 401 without spending retries', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 401 });
+    let token = 'expired';
+    const transport = createHttpTransport({ authorization: () => token });
+    transport.send(makeEvent());
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(fetchMock).toHaveBeenCalledOnce();
+
+    token = 'fresh';
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe('fresh');
+  });
+
+  it('never sends events of one session with the token of another', async () => {
+    let token = jwt('ana');
+    const transport = createHttpTransport({ authorization: () => token });
+    const anonymous = (m) => ({ ...makeEvent(m), user: null });
+    transport.send(anonymous('ana'));
+    token = null;
+    transport.send(anonymous('after logout'));
+    await vi.advanceTimersByTimeAsync(4000);
+    token = jwt('beto');
+    transport.send(anonymous('beto'));
+    await vi.advanceTimersByTimeAsync(4000);
+
+    expect(sentValues()).toEqual(['beto']);
+  });
+
+  it('keeps queued events when the same user gets a new token', async () => {
+    let token = jwt('ana', 1);
+    const transport = createHttpTransport({ authorization: () => token });
+    transport.send(makeEvent('a'));
+    token = jwt('ana', 2);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sentValues()).toEqual(['a']);
+  });
+
+  it('uses setUser() to tell sessions apart when the token is opaque', async () => {
+    const transport = createHttpTransport({ authorization: 'opaque' });
+    transport.send(makeEvent('from u1'));
+    transport.setUser({ id: 'u2' });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('holds events while the browser is offline', async () => {
+    vi.stubGlobal('navigator', { onLine: false });
+    const transport = createHttpTransport({ authorization: 't' });
+    transport.send(makeEvent());
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    vi.stubGlobal('navigator', { onLine: true });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
 });
