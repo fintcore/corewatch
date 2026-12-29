@@ -58,6 +58,40 @@ describe('createDeduper', () => {
       expect(dedupe.isDuplicate(event('x'))).toBe(false);
     });
 
+    it('waits longer each time while the same event keeps repeating', () => {
+      let reports = 0;
+      let sent = 0;
+      const dedupe = createDeduper({ onRepeat: () => { reports += 1; } });
+      const loop = (minutes) => {
+        for (let i = 0; i < minutes * 60; i += 1) {
+          if (!dedupe.isDuplicate(event('x'))) sent += 1;
+          vi.advanceTimersByTime(1000);
+        }
+      };
+
+      loop(10); // windows of 1, 2, 4 and 8 minutes
+      expect([sent, reports]).toEqual([4, 3]);
+      loop(50); // then 10 minutes at most
+      expect(sent + reports).toBeLessThan(20);
+
+      vi.advanceTimersByTime(20 * 60000); // quiet: back to one minute
+      sent = 0;
+      reports = 0;
+      loop(1);
+      expect([sent, reports]).toEqual([1, 1]);
+    });
+
+    it('counts every repeat exactly once', () => {
+      let total = 0;
+      const dedupe = createDeduper({ onRepeat: (_, { occurrences }) => { total += occurrences - 1; } });
+      for (let i = 0; i < 900; i += 1) {
+        if (!dedupe.isDuplicate(event('x'))) total += 1;
+        vi.advanceTimersByTime(1000);
+      }
+      dedupe.flush();
+      expect(total).toBe(900);
+    });
+
     it('stays quiet when nothing was repeated', () => {
       const onRepeat = vi.fn();
       const dedupe = createDeduper({ windowMs: 1000, onRepeat });

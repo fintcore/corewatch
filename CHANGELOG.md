@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- `extra.repeated` reports how many times an event was repeated within 60 seconds.
+- `extra.repeated` reports how many times an event was repeated within its window (60 seconds at first).
 - `identity` option for the HTTP transport, for session tokens that are not JWTs.
 - `data-corewatch` attribute to name an element in click breadcrumbs.
 - Transports can implement `setUser(user)`.
@@ -21,7 +21,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The Redux integration masks the payload of actions whose type or field names a secret.
 - `sampleRate` no longer applies to errors and fatals.
 - Phone numbers without country code are masked in texts. Other 10-digit numbers look the same and are masked too, except timestamps, decimals, amounts with `$` and dated build numbers.
-- Events are repeats only within 60 seconds and with the same extra data.
+- Events are repeats only within 60 seconds and with the same extra data. While an event keeps repeating the window doubles, up to 10 minutes.
 - Masking changes `exception.value` and `message`, which take part in how issues are grouped: some known issues will appear once as new after upgrading. Review alerts on new issues before you upgrade.
 - `setUser()` with a different user clears the breadcrumbs, and the tags and extra data set since the previous sign-in.
 

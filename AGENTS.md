@@ -21,7 +21,7 @@ src/
     stacktrace.js          V8 and Gecko/Safari stack parser → { function, filename, lineno, colno }.
     sanitize.js            Masks sensitive keys with "[Filtered]"; tracks ancestors to cut cycles. sanitizeEvent() covers the whole event.
     scrub.js               Masks sensitive values inside texts and URLs. Same rules as react-native-corewatch.
-    dedupe.js              Counts repeats in a 60 s window (ring of 30) and reports the total.
+    dedupe.js              Counts repeats in a 60 s window (ring of 30; doubles up to 10 min while they go on) and reports the total.
     sdk.js                 SDK name/version (version must match package.json; a test enforces it).
     index.js               `@dynamicore/corewatch/core` entry for adapter authors.
   native/                  React Native adapter (Expo and bare). Imports react-native; never imported by the web entry.

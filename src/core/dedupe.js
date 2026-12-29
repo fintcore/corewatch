@@ -2,10 +2,12 @@
  * Collapses repeated events (an error thrown inside a render loop, or the same
  * rejection bubbling twice). The first one is sent; the rest of the window is
  * counted and reported once through `onRepeat`, so nothing disappears silently.
+ * While the same event keeps repeating, each window lasts twice as long as the last.
  */
 
 const RING_SIZE = 30;
 const WINDOW_MS = 60000;
+const MAX_WINDOW_MS = 600000;
 // The same event with ever-changing extra data (a counter, a date) must not flood the transports.
 const MAX_VARIANTS = 10;
 
@@ -39,12 +41,14 @@ function hashExtra(extra) {
 
 /**
  * @param {object} [options]
- * @param {number} [options.windowMs]
+ * @param {number} [options.windowMs]  first window
+ * @param {number} [options.maxWindowMs]  limit when the event keeps repeating
  * @param {(event: object, repeated: object) => void} [options.onRepeat] gets the last
  *   repeated event and { occurrences, firstEventId, firstSeen, lastSeen } when a window closes
  */
-export function createDeduper({ windowMs = WINDOW_MS, onRepeat } = {}) {
-  const entries = new Map(); // key -> { base, firstEventId, firstAt, lastAt, count, last }
+export function createDeduper({ windowMs = WINDOW_MS, maxWindowMs = MAX_WINDOW_MS, onRepeat } = {}) {
+  const entries = new Map(); // key -> { base, windowMs, firstEventId, firstAt, lastAt, count, last }
+  const streaks = new Map(); // base -> { windowMs, closedAt }: its last window had repeats
   const reported = new WeakMap(); // Error object -> key
   let timer = null;
 
@@ -57,12 +61,28 @@ export function createDeduper({ windowMs = WINDOW_MS, onRepeat } = {}) {
     return JSON.stringify([event.level, ex.type, ex.value, event.message, topFrames]);
   }
 
-  const expired = (entry, now) => now < entry.firstAt || now - entry.firstAt >= windowMs;
+  const expired = (entry, now) => now < entry.firstAt || now - entry.firstAt >= entry.windowMs;
+
+  /** Longer each time the event comes back soon after a window with repeats. */
+  function nextWindow(base, now) {
+    const streak = streaks.get(base);
+    if (!streak) return windowMs;
+    if (now >= streak.closedAt && now - streak.closedAt < streak.windowMs) return Math.min(streak.windowMs * 2, Math.max(windowMs, maxWindowMs));
+    streaks.delete(base);
+    return windowMs;
+  }
 
   function close(key) {
     const entry = entries.get(key);
     entries.delete(key);
-    if (!entry || !entry.count || typeof onRepeat !== 'function') return;
+    if (!entry || !entry.count) return;
+    const now = Date.now();
+    if (expired(entry, now)) {
+      streaks.delete(entry.base);
+      streaks.set(entry.base, { windowMs: entry.windowMs, closedAt: Math.min(entry.firstAt + entry.windowMs, now) });
+      if (streaks.size > RING_SIZE) streaks.delete(streaks.keys().next().value);
+    }
+    if (typeof onRepeat !== 'function') return;
     onRepeat(entry.last, {
       occurrences: entry.count + 1,
       firstEventId: entry.firstEventId,
@@ -76,7 +96,7 @@ export function createDeduper({ windowMs = WINDOW_MS, onRepeat } = {}) {
     const now = Date.now();
     let next = Infinity;
     entries.forEach((entry) => {
-      if (entry.count) next = Math.min(next, Math.min(entry.firstAt, now) + windowMs);
+      if (entry.count) next = Math.min(next, Math.min(entry.firstAt, now) + entry.windowMs);
     });
     if (next === Infinity) return;
     timer = setTimeout(() => {
@@ -125,7 +145,7 @@ export function createDeduper({ windowMs = WINDOW_MS, onRepeat } = {}) {
       const variants = Array.from(entries.values()).filter((entry) => entry.base === base && !expired(entry, now));
       if (variants.length >= MAX_VARIANTS) return repeat(variants[variants.length - 1], event, now);
 
-      entries.set(key, { base, firstEventId: event.eventId, firstAt: now, lastAt: now, count: 0, last: null });
+      entries.set(key, { base, windowMs: nextWindow(base, now), firstEventId: event.eventId, firstAt: now, lastAt: now, count: 0, last: null });
       if (isObject) reported.set(error, key);
       while (entries.size > RING_SIZE) close(entries.keys().next().value);
       return false;
