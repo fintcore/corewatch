@@ -14,7 +14,11 @@ Before an event is sent, `message`, `exception`, `context`, `user`, `extra`, `ta
 
 `pin`, `nip`, `otp`, `cvv`, `cvc` and `iban` match as a whole word of the key (`nuevoNip`, `otp_code`, but not `shipping`). Other words are masked only as the whole key: `pan`, `iv`, `aes`, `clave`, card expiration fields, `address`, `street`, `direccion`, `calle`, `titular`.
 
-**By content.** These are masked anywhere in a text: card numbers, CLABE and other numbers of 13 digits or more, CURP, RFC, e-mail addresses, phone numbers with country code, JWTs, `Bearer` values and `password=...`-like assignments. Numbers of 15 digits or more are masked too. JSON and form bodies inside a string are filtered by key.
+**By content.** These are masked anywhere in a text: card numbers, CLABE and other numbers of 13 digits or more, CURP, RFC, e-mail addresses, phone numbers, JWTs, `Bearer` values and `password=...`-like assignments. Numbers of 15 digits or more are masked too. JSON and form bodies inside a string are filtered by key.
+
+A phone number without country code is 10 digits, together (`5512345678`) or grouped (`55 1234 5678`, `(55) 1234-5678`). An order number or id of 10 digits looks the same, so it is masked too. These are kept: numbers that start with 0 or 1 (such as timestamps in seconds), decimals, amounts with `$` and build numbers that start with a date (`2026122901`). Number values, as in `{ order: 7000123456 }`, are kept as well: send ids that way when you need them.
+
+Masked text also changes how issues are grouped, because the message and the exception value take part in it. After you upgrade from 0.3.0, some known issues appear once as new.
 
 **URLs** lose their credentials, query string and fragment. The route of a hash router (`#/clients`) is kept. Files embedded in a URL (`data:`) are replaced by `data:[omitted]`.
 

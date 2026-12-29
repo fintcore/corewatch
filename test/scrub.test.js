@@ -11,6 +11,14 @@ describe('text scrubbing', () => {
     ['RFC GODE561231GR8, retry', 'RFC [Filtered], retry'],
     ['user ana.lopez+x@example.com.mx', 'user [Filtered]'],
     ['call +52 55 1234 5678', 'call [Filtered]'],
+    ['llamar al 5512345678.', 'llamar al [Filtered].'],
+    ['tel:55 1234 5678', 'tel:[Filtered]'],
+    ['(55) 1234-5678, casa', '[Filtered], casa'],
+    ['222 123 4567 y 55-12-34-56-78', '[Filtered] y [Filtered]'],
+    ['52 1 55 1234 5678 / 525512345678 / 044 55 1234 5678', '[Filtered] / [Filtered] / [Filtered]'],
+    ['+52 (55) 1234-5678', '[Filtered]'],
+    ['/clientes/5512345678/saldo', '/clientes/[Filtered]/saldo'],
+    ['folio 7000123456', 'folio [Filtered]'], // same shape as a phone
     ['sent Bearer abc.def', 'sent [Filtered]'],
     ['jwt eyJhbGciOi.eyJzdWIi.c2ln', 'jwt [Filtered]'],
     ['password=hunter2, next', 'password=[Filtered], next'],
@@ -30,6 +38,11 @@ describe('text scrubbing', () => {
     '2026-12-29T10:20:30.123Z',
     'took 1735500000000 ms, ratio 0.30000000000000004',
     'shipping: 3',
+    'expires 1735500000, build 2026122901',
+    'folio 123456789, order 70001234567',
+    'chunk.a5512345678b.js, 5512345678ab',
+    'ratio 0.5512345678, total $2500000000 or 2500000000.50',
+    '2026-12-29 10:20:30, 192.168.100.1000, 12 1234 567',
   ])('keeps %j', (input) => {
     expect(sanitize(input)).toBe(input);
   });
@@ -95,7 +108,7 @@ describe('sanitize values', () => {
 
   it('stays fast with hostile text', () => {
     const start = Date.now();
-    ['eyJ-', 'eyJa.', '1 ', 'a@', '<a>', '"a":', 'data:a/', 'http://a@', 'a=b&'].forEach((part) => sanitize(part.repeat(8192)));
+    ['eyJ-', 'eyJa.', '1 ', '52 ', '(55)', '55 1234 567 ', '+5(', 'a@', '<a>', '"a":', 'data:a/', 'http://a@', 'a=b&'].forEach((part) => sanitize(part.repeat(8192)));
     expect(Date.now() - start).toBeLessThan(1000);
   });
 

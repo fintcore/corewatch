@@ -21,7 +21,17 @@ const CURP_RE = new RegExp(`(^|[^A-Z0-9])[A-Z]{4}${DATE}[HMX][A-Z]{5}[A-Z0-9]\\d
 const RFC_RE = new RegExp(`(^|[^A-Z0-9Ñ&])[A-ZÑ&]{3,4}${DATE}[A-Z0-9]{3}(?![A-Z0-9])`, 'gi');
 // Cards, CLABE and account numbers, with or without spaces or dashes.
 const LONG_NUMBER_RE = /\d(?:[ -]?\d){12,}/g;
-const PHONE_RE = /\+\d(?:[ -]?\d){9,13}(?!\d)/g;
+const PHONE_RE = /\+\d(?:[ .-]?\(?\d\)?){9,13}(?!\d)/g;
+// Phones without '+': 10 digits together or grouped, with an optional Mexican prefix (52, 01, 044).
+const LOCAL_PHONE_RE = new RegExp(
+  '(^|[^A-Za-z0-9$])((?:(?:52|0?1|04[45])[ .-]?)?(?:1[ .-]?)?(?:'
+  + '(?:\\([2-9]\\d\\)|[2-9]\\d)[ .-]?\\d{4}[ .-]?\\d{4}'
+  + '|(?:\\([2-9]\\d\\d\\)|[2-9]\\d\\d)[ .-]?\\d{3}[ .-]?\\d{4}'
+  + '|[2-9]\\d(?:[ .-]\\d{2}){4}))(?![A-Za-z0-9]|\\.\\d)',
+  'g',
+);
+// Dates used as build numbers: 2026122901.
+const DATED_ID_RE = /^20[2-9]\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{2}$/;
 
 // Files embedded in a URL (a photo in <img src>), in any text.
 const DATA_URI_RE = /\bdata:[a-z0-9.+-]{1,64}\/[a-z0-9.+-]{1,64}[^,\s"'<>]{0,128},[^\s"'<>]*/gi;
@@ -50,6 +60,16 @@ function maskLongNumber(match, offset, text) {
   // 13 digits starting with 1 are timestamps in milliseconds (2001-2033).
   if (digits.length === 13 && digits[0] === '1' && match.length === 13) return match;
   return MASK;
+}
+
+/**
+ * A 10-digit id looks the same as a phone, so it is masked too. Kept: decimals, amounts
+ * with '$', dated build numbers and what starts with 0 or 1 (no Mexican phone does;
+ * timestamps in seconds do).
+ */
+function maskLocalPhone(match, before, number, offset, text) {
+  if ((before === '.' && /\d/.test(text[offset - 1] || '')) || DATED_ID_RE.test(number)) return match;
+  return `${before}${MASK}`;
 }
 
 /** End of the JSON value that starts at `from` (the end of the text when it is cut). */
@@ -130,7 +150,8 @@ export function cleanText(value, isSensitive = () => false) {
     .replace(CURP_RE, `$1${MASK}`)
     .replace(RFC_RE, `$1${MASK}`)
     .replace(PHONE_RE, MASK)
-    .replace(LONG_NUMBER_RE, maskLongNumber);
+    .replace(LONG_NUMBER_RE, maskLongNumber)
+    .replace(LOCAL_PHONE_RE, maskLocalPhone);
   if (value.length > MAX_TEXT) text = `${text.slice(0, MAX_TEXT)}… [truncated]`;
   return text;
 }
