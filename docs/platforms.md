@@ -15,7 +15,7 @@
 
 ```
 src/
-├── core/          Platform-agnostic: client, hub, event, scope, sanitize, dedupe, stacktrace
+├── core/          Platform-agnostic: client, hub, event, scope, sanitize, scrub, dedupe, stacktrace
 ├── browser/       Browser adapter: runtime context, global handlers, automatic breadcrumbs
 ├── native/        React Native adapter: context, ErrorUtils/rejections, navigation, touches, AppState, native ErrorBoundary
 ├── transports/    console, http

@@ -41,11 +41,12 @@ createHttpTransport({
 | `path` | `'/marketplace/apps/tools/services/corewatch/events'` | Endpoint path. |
 | `url` | — | Full endpoint; overrides `baseUrl` + `path`. |
 | `authorization` | session token | `string` or `() => string`. By default it reads `localStorage.accessToken`, or the Amplify/Cognito `accessToken` key. |
+| `identity` | token's `sub` | `string` or `() => string`: who the token belongs to. Needed only when the token is not a JWT and you do not call `setUser()`. |
 | `context` | — | `string` or `() => string`, sent as the `context` header when present. |
 | `platform` | `'web'` | Platform label stored with the event. |
 | `company`, `client` | — | `number` or `() => number`. |
 | `flushIntervalMs` | `2000` | Delay before sending queued events. |
-| `maxQueue` | `100` | Queue size; the oldest events are dropped beyond it. |
+| `maxQueue` | `100` | Queue size. Beyond it, the oldest events below `error` are dropped first, then the oldest. |
 | `maxRetries` | `3` | Retries per event. |
 | `retryBaseMs` | `1000` | Base for exponential backoff (1 s, 2 s, 4 s...). |
 | `debug` | `false` | Logs transport activity with `console.log`. |
@@ -54,8 +55,11 @@ How it behaves:
 
 - **One request per event**, sent in order from an in-memory queue.
 - **Waits for a session.** Without an `Authorization` value, events stay queued and are sent once the user signs in. Errors that happen before login are not lost.
-- **Retries** network errors and `401`, `403`, `408`, `429` and `5xx` responses with exponential backoff. Other `4xx` responses are dropped. Retries are safe because the server deduplicates by `eventId`.
-- **Flushes on page exit** (`pagehide`, or `visibilitychange` to hidden) with `fetch(..., { keepalive: true })`. Browsers limit keepalive requests to about 64 KB in total, so very large events (for example a full Redux state) can be lost at that moment.
+- **Never mixes sessions.** Events captured during one user's session are not sent with another user's token: they are dropped if someone else signs in first.
+- **Waits after a `401` or `403`** until the token changes (or 10 minutes pass). This does not use up retries.
+- **Waits while the browser is offline.**
+- **Retries** network errors and `408`, `429` and `5xx` responses with exponential backoff. Other `4xx` responses are dropped. Retries are safe because the server deduplicates by `eventId`.
+- **Flushes on page exit** (`pagehide`, or `visibilitychange` to hidden) with `fetch(..., { keepalive: true })`. Errors go first. Browsers limit keepalive requests to about 64 KB in total, so what does not fit is sent as a normal request, which the browser may cancel if the page closes. Events that fail stay queued while the page is alive.
 - Uses the native `fetch` captured when the transport is created, so its own requests never show up as breadcrumbs.
 
 ## Flushing
@@ -70,7 +74,7 @@ await flush();
 
 ## Custom transports
 
-A transport is any object with a `name` and a `send(event)` method. `send` must not throw; errors are swallowed anyway so a failing transport never affects your app.
+A transport is any object with a `name` and a `send(event)` method. It may also implement `flush(immediate)` and `setUser(user)`, called when the app calls `setUser()`. `send` must not throw; errors are swallowed anyway so a failing transport never affects your app.
 
 ```js
 const myTransport = {

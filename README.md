@@ -30,7 +30,7 @@
 
 ---
 
-CoreWatch captures what breaks in your frontend (uncaught errors, unhandled promise rejections, React render crashes, failed resources) together with the trail of what the user did before it happened. Every event is scrubbed of credentials and personal data before it leaves the SDK, and is delivered through transports you control.
+CoreWatch captures what breaks in your frontend (uncaught errors, unhandled promise rejections, React render crashes, failed resources) together with the trail of what the user did before it happened. Known credentials and personal data are masked before an event leaves the SDK ([what is covered](./docs/privacy.md)), and events are delivered through transports you control.
 
 It was built at [DynamiCore](https://dynamicore.io) to monitor production fintech apps that run on legacy and modern React stacks alike.
 
@@ -40,7 +40,7 @@ It was built at [DynamiCore](https://dynamicore.io) to monitor production fintec
 - ⚛️ **React first**: `<ErrorBoundary>` with component stacks, `withErrorBoundary()` and a `useCaptureError()` hook for event handlers and async code.
 - 🍞 **Breadcrumbs**: clicks, navigation, `fetch`/XHR requests, console warnings and Redux actions leading up to each error.
 - 🔒 **Privacy by default**: passwords, tokens, cards, emails, phones and Mexican identifiers (CURP, RFC, CLABE) are replaced with `[Filtered]`.
-- 🎛️ **Control the noise**: sampling, `ignoreErrors`, duplicate suppression and a `beforeSend` hook.
+- 🎛️ **Control the noise**: sampling, `ignoreErrors`, repeat counting and a `beforeSend` hook.
 - 🚚 **Pluggable transports**: console for development, HTTP with a queue and retries, or your own in a few lines.
 - 🪶 **Small and safe**: zero runtime dependencies, no side effects on import, never throws into your app.
 - 📱 **React Native and Expo**: same package and imports; Metro picks the native entry with crash, promise, touch, navigation and app lifecycle capture.
@@ -141,7 +141,7 @@ init({
   "user": { "id": "7eb4f765", "email": "[Filtered]" },
   "breadcrumbs": [
     { "category": "http", "message": "GET https://api.example.com/dashboard → 200" },
-    { "category": "ui.click", "message": "button \"Show report\"" }
+    { "category": "ui.click", "message": "button#show-report.btn" }
   ],
   "context": { "url": "https://app.example.com/dashboard", "browser": { "name": "Chrome", "version": "154.0.0.0" }, "os": { "name": "macOS" } },
   "sdk": { "name": "corewatch", "version": "0.3.0" }

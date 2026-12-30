@@ -4,6 +4,42 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `extra.repeated` reports how many times an event was repeated within its window (60 seconds at first).
+- `identity` option for the HTTP transport, for session tokens that are not JWTs.
+- `data-corewatch` attribute to name an element in click breadcrumbs.
+- Transports can implement `setUser(user)`.
+
+### Changed
+
+- Scrubbing covers `message`, `exception` and `context`, and masks sensitive values inside texts, URLs and JSON strings, not only under sensitive keys. `user.id` and `user.username` are kept.
+- The default deny list has more credential and personal data keys, in English and Spanish. Keys are compared without accents or separators.
+- URLs are sent without query string or fragment (hash routes are kept).
+- The result of `beforeSend` is scrubbed too.
+- Click breadcrumbs no longer include the element's text, and touch breadcrumbs use `testID`/`nativeID` instead of accessibility labels. Digits in element names become `*`.
+- The Redux integration masks the payload of actions whose type or field names a secret.
+- `sampleRate` no longer applies to errors and fatals.
+- Phone numbers without country code are masked in texts. Other 10-digit numbers look the same and are masked too, except timestamps, decimals, amounts with `$` and dated build numbers.
+- Events are repeats only within 60 seconds and with the same extra data, ids aside; `status` and `code` values still count. While an event keeps coming back the window doubles, up to 10 minutes.
+- Masking changes `exception.value` and `message`, which take part in how issues are grouped: some known issues will appear once as new after upgrading. Review alerts on new issues before you upgrade.
+- `setUser()` with a different user clears the breadcrumbs, and the tags and extra data set since the previous sign-in.
+
+### Fixed
+
+- The HTTP transport keeps events queued until the API answers, also when the queue is full or the page is hidden during a request.
+- After a `401` or `403`, the HTTP transport waits for a new token instead of dropping events.
+- The HTTP transport sends events only within the session they were captured in.
+- When the queue is full, errors are kept over lower levels.
+- `fetch(new URL(...))` breadcrumbs include the URL.
+- `ignoreErrors` works with expressions that have the `g` or `y` flag.
+- Options passed as `undefined` keep their default value, and only `sanitize: false` turns scrubbing off.
+- `maxQueue` and `maxBreadcrumbs` fall back to their default when they are not valid numbers.
+- Entries of `denyKeys` match whatever their case.
+- Long error messages no longer slow down stack parsing, and their lines are not read as frames.
+- The Redux state is removed from events when `stateTransformer` returns `undefined` or fails.
+- Dates and errors inside `extra` are no longer sent as `{}`.
+
 ## [0.3.0] - 2026-11-04
 
 ### Changed

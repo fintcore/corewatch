@@ -10,7 +10,28 @@
  * scrubbing as everything else before an event is sent.
  */
 
-import { addBreadcrumb, setExtra } from '../core/hub.js';
+import { addBreadcrumb, getClient, setExtra } from '../core/hub.js';
+import { createKeyMatcher } from '../core/sanitize.js';
+import { MASK } from '../core/scrub.js';
+
+/**
+ * In `{ type: 'auth/setToken', payload: 'abc' }` no key says the value is a secret:
+ * the action type (or the form field in `meta`) does.
+ */
+function maskPayload(action, isSensitive) {
+  if (!action || typeof action !== 'object') return action;
+  const { type, meta } = action;
+  const names = [type, action.field, action.name, meta && meta.field, meta && meta.name];
+  if (!names.some((name) => typeof name === 'string' && isSensitive(name.slice(0, 200)))) return action;
+
+  const mask = (value) => (value === null || value === undefined || typeof value === 'object' ? value : MASK);
+  const out = { ...action };
+  if ('payload' in out) out.payload = mask(out.payload);
+  if ('value' in out) out.value = mask(out.value);
+  // Redux Toolkit thunks keep their argument here.
+  if (meta && typeof meta === 'object' && 'arg' in meta) out.meta = { ...meta, arg: mask(meta.arg) };
+  return out;
+}
 
 export function createReduxEnhancer(options = {}) {
   const cfg = {
@@ -21,6 +42,18 @@ export function createReduxEnhancer(options = {}) {
     stateTransformer: (state) => state,
     ...options,
   };
+
+  let matcher = null;
+  let matcherClient = null;
+  function scrub(action) {
+    const client = getClient();
+    if (!client || !client.config || client.config.sanitize === false) return action;
+    if (matcherClient !== client) {
+      matcherClient = client;
+      matcher = createKeyMatcher(client.config.denyKeys);
+    }
+    return maskPayload(action, matcher);
+  }
 
   return (next) => (reducer, initialState) => {
     function enhancedReducer(state, action) {
@@ -33,16 +66,23 @@ export function createReduxEnhancer(options = {}) {
             category: 'redux.action',
             level: 'info',
             message: String(action.type),
-            data: transformed || undefined,
+            data: scrub(transformed) || undefined,
           });
         }
 
-        if (cfg.attachState) {
-          const transformed = cfg.stateTransformer(newState);
-          if (transformed !== undefined) setExtra('redux.state', transformed);
-        }
       } catch (_) {
         /* never break the reducer chain */
+      }
+
+      if (cfg.attachState) {
+        let transformed;
+        try {
+          transformed = cfg.stateTransformer(newState);
+        } catch (_) {
+          /* no state is better than an old one */
+        }
+        // undefined removes the previous state (it could belong to another user).
+        if (getClient()) setExtra('redux.state', transformed);
       }
 
       return newState;

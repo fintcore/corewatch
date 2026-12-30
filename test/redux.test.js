@@ -61,4 +61,30 @@ describe('createReduxEnhancer', () => {
     expect(() => store.dispatch({ type: 'inc' })).not.toThrow();
     expect(store.getState().count).toBe(1);
   });
+
+  it('masks the payload when the action type or the form field names a secret', () => {
+    const sent = init();
+    const store = createStore(counter, undefined, createReduxEnhancer());
+    store.dispatch({ type: 'auth/setToken', payload: 'opaque-value' });
+    store.dispatch({ type: 'form/CHANGE', meta: { field: 'password' }, payload: 'opaque-value' });
+    store.dispatch({ type: 'form/change', payload: { field: 'nip', value: '4821' } });
+    store.dispatch({ type: 'auth/verifyOtp/pending', meta: { arg: '4821', requestId: 'r1' } });
+    store.dispatch({ type: 'filter/set', payload: 'open' });
+    hub.captureMessage('after');
+
+    const data = sent[0].breadcrumbs.map((c) => c.data);
+    expect(JSON.stringify(data)).not.toMatch(/opaque-value|4821/);
+    expect(data[4].payload).toBe('open');
+  });
+
+  it('removes the previous state when the transformer gives none', () => {
+    const sent = init();
+    const store = createStore(counter, undefined, createReduxEnhancer({
+      stateTransformer: (state) => (state.count > 1 ? undefined : state),
+    }));
+    store.dispatch({ type: 'inc' });
+    store.dispatch({ type: 'inc' });
+    hub.captureMessage('after');
+    expect(sent[0].extra).not.toHaveProperty('redux.state');
+  });
 });

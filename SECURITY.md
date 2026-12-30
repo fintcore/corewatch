@@ -6,7 +6,7 @@ Security fixes are released for the latest minor version.
 
 | Version | Supported |
 |---|---|
-| 0.1.x | ✅ |
+| 0.3.x | ✅ |
 
 ## Reporting a vulnerability
 
@@ -24,4 +24,4 @@ Of particular interest:
 - Ways an event or a crafted error can make the SDK throw into, or break, the host app.
 - Issues in how the HTTP transport handles authorization headers.
 
-The scrubbing is a safety net, not a guarantee: it matches key names, not values. See [Privacy](./docs/privacy.md) for what it does and does not cover.
+The scrubbing is a safety net, not a guarantee: it matches known key names and value formats. See [Privacy](./docs/privacy.md) for what it does and does not cover.

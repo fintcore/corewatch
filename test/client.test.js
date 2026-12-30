@@ -122,4 +122,94 @@ describe('createClient', () => {
     expect(() => client.captureMessage('x')).not.toThrow();
     expect(client.captureMessage('y')).toBeNull();
   });
+
+  it('scrubs message, exception, context and breadcrumb text', () => {
+    const { client, sent } = setup({}, {
+      getContext: () => ({ url: 'https://app.io/reset?code=123', referrer: 'https://app.io/?token=1' }),
+    });
+    client.addBreadcrumb({ message: 'GET /x?token=1', data: { url: 'https://api.io/x?token=1' } });
+    client.captureException(new Error('CLABE 032180000118359719 rejected'), { body: '{"password":"p","id":1}' });
+
+    const [event] = sent;
+    expect(event.message).toBe('Error: CLABE [Filtered] rejected');
+    expect(event.exception).toMatchObject({ type: 'Error', value: 'CLABE [Filtered] rejected' });
+    expect(event.context).toEqual({ url: 'https://app.io/reset', referrer: 'https://app.io/' });
+    expect(event.extra.body).toBe('{"password":"[Filtered]","id":1}');
+    expect(event.breadcrumbs[0]).toMatchObject({ message: 'GET /x', data: { url: 'https://api.io/x' } });
+  });
+
+  it('scrubs what beforeSend adds but keeps user.id and user.username', () => {
+    const { client, sent } = setup({
+      beforeSend: (event) => ({
+        ...event,
+        user: { id: 32180000118359719, username: 'ana@example.com', email: 'ana@example.com' },
+        extra: { note: 'card 4111111111111111' },
+      }),
+    });
+    client.captureMessage('m');
+
+    expect(sent[0].user).toEqual({ id: 32180000118359719, username: 'ana@example.com', email: '[Filtered]' });
+    expect(sent[0].extra.note).toBe('card [Filtered]');
+  });
+
+  it('never samples out errors or fatals', () => {
+    const { client, sent } = setup({ sampleRate: 0 });
+    client.captureException(new Error('kept'));
+    client.captureMessage('kept too', 'fatal');
+    client.captureMessage('sampled', 'warning');
+    expect(sent.map((e) => e.level)).toEqual(['error', 'fatal']);
+  });
+
+  it('keeps equal messages with different extra, whatever their ids', () => {
+    const { client, sent } = setup();
+    client.captureMessage('Payment failed', 'error', { order: 1 });
+    client.captureMessage('Payment failed', 'error', { order: 2 });
+    client.captureMessage('Payment failed', 'error', { order: 2, step: 'confirm' });
+    expect(sent.map((e) => e.extra)).toEqual([{ order: 1 }, { order: 2, step: 'confirm' }]);
+  });
+
+  it('reports how many times an event was repeated', async () => {
+    const { client, sent } = setup();
+    for (let i = 0; i < 4; i += 1) client.captureMessage('loop', 'error');
+    await client.flush();
+
+    expect(sent).toHaveLength(2);
+    expect(sent[1].message).toBe('loop');
+    expect(sent[1].extra.repeated).toMatchObject({ occurrences: 4, firstEventId: sent[0].eventId });
+  });
+
+  it('starts a clean breadcrumb trail when the user changes', () => {
+    const { client, sent } = setup();
+    client.addBreadcrumb({ message: 'before login' });
+    client.setTag('area', 'panel');
+    client.setUser({ id: 1 });
+    client.setExtra('order', 7);
+    client.setTag('tenant', 'a');
+    client.captureMessage('a');
+    client.setUser(null);
+    client.captureMessage('b');
+
+    expect(sent[0].breadcrumbs).toHaveLength(1);
+    expect(sent[1].breadcrumbs).toHaveLength(0);
+    expect(sent[0].extra).toEqual({ order: 7 });
+    expect(sent[1].extra).toEqual({});
+    expect(sent[1].tags).toEqual({ area: 'panel' });
+  });
+
+  it('keeps scrubbing on unless sanitize is false', () => {
+    [undefined, null].forEach((value) => {
+      const { client, sent } = setup({ sanitize: value });
+      client.captureMessage('a', 'info', { password: 'x' });
+      expect(sent[0].extra.password).toBe('[Filtered]');
+    });
+  });
+
+  it('keeps the breadcrumbs bounded when maxBreadcrumbs is not a valid number', () => {
+    [NaN, -1, null].forEach((maxBreadcrumbs) => {
+      const { client, sent } = setup({ maxBreadcrumbs });
+      for (let i = 0; i < 60; i += 1) client.addBreadcrumb({ message: `b${i}` });
+      client.captureMessage('a');
+      expect(sent[0].breadcrumbs.length).toBeLessThanOrEqual(50);
+    });
+  });
 });

@@ -33,7 +33,7 @@ const store = configureStore({
 | `actionBreadcrumbs` | `true` | Record each action as a `redux.action` breadcrumb. |
 | `attachState` | `true` | Store the latest state in `event.extra['redux.state']`. |
 | `actionTransformer` | identity | Edit or redact the action before it is recorded. |
-| `stateTransformer` | identity | Edit or redact the state. Return `undefined` to skip it. |
+| `stateTransformer` | identity | Edit or redact the state. Return `undefined` to send none. |
 
 ## Keep events small
 
@@ -50,4 +50,6 @@ createReduxEnhancer({
 });
 ```
 
-State and actions also go through the [privacy scrubbing](./privacy.md) when an event is captured.
+State and actions also go through the [privacy scrubbing](./privacy.md) when an event is captured. When the action type or `meta.field` contains a sensitive key (`auth/setToken`), a text or number in `payload` or `value` is masked as well.
+
+Scrubbing cannot recognize names, balances or free text. If the store holds customer data, set `attachState: false` or send only the slices you need with `stateTransformer`.

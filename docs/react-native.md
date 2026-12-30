@@ -98,14 +98,14 @@ Breadcrumbs:
 
 | Category | From |
 |---|---|
-| `ui.touch` | `wrap()`: the tapped element, by `accessibilityLabel`, `testID` or `nativeID` plus the component name, e.g. `PayButton "Pagar"` |
+| `ui.touch` | `wrap()`: the tapped element, by `testID` or `nativeID` plus the component name. Digits become `*`, e.g. `PayButton "pay-button"` |
 | `navigation` | `registerNavigationContainer()`: `Home → Transfer` (route names only, never params) |
 | `http` | `fetch` and `XMLHttpRequest`: method, URL, status, duration |
 | `console` | `console.warn` / `console.error` |
 | `app.lifecycle` | `AppState` changes: `active → background` |
 | `redux.action` | `createReduxEnhancer()` |
 
-Give important buttons an `accessibilityLabel` (it also helps screen readers) so touch breadcrumbs are readable.
+Give important buttons a `testID` so touch breadcrumbs are readable. Accessibility labels are not recorded: they repeat what is on screen, such as names, balances or the keys of a PIN pad.
 
 ## Event context
 

@@ -9,8 +9,12 @@
  *   context: <API context>         (only when the app has one)
  *
  * Reliability: events are queued, sent one POST per event, retried with
- * backoff on network/5xx errors, held while there is no session token, and
- * flushed with `keepalive` when the page is hidden/unloaded. Never throws.
+ * backoff on network/5xx errors, held while there is no valid session token, and
+ * flushed with `keepalive` when the page is hidden/unloaded. An event leaves the
+ * queue only when the API answered or its retries ran out. Never throws.
+ *
+ * Isolation: an event captured during one user's session is never sent with
+ * another user's token.
  */
 
 const DEFAULTS = {
@@ -18,16 +22,22 @@ const DEFAULTS = {
   path: '/marketplace/apps/tools/services/corewatch/events',
   url: null, // full endpoint; overrides baseUrl + path
   authorization: null, // string | () => string. Default: read the session token from localStorage
+  identity: null, // string | () => string. Who the token belongs to. Default: the token's `sub` claim
   context: null, // string | () => string. Sent as the `context` header when present
   platform: 'web',
   company: null, // number | () => number. Only used by the API when there is no user session
   client: null, // number | () => number
   flushIntervalMs: 2000,
-  maxQueue: 100, // oldest events are dropped beyond this
+  maxQueue: 100, // beyond this, the oldest non-error events are dropped first
   maxRetries: 3,
   retryBaseMs: 1000,
   debug: false,
 };
+
+// A rejected token is tried again after this long, in case the API was wrong.
+const AUTH_PAUSE_MS = 600000;
+// Browsers allow about 64 KB of keepalive bodies in flight.
+const KEEPALIVE_BYTES = 60000;
 
 const COGNITO_LAST_USER_RE = /^CognitoIdentityServiceProvider\.[^.]+\.LastAuthUser$/;
 
@@ -65,6 +75,30 @@ export function getSessionAuthorization() {
   }
   return null;
 }
+
+/** Stable user id inside a JWT, or null when the token is opaque. Never verified: only compared. */
+function tokenSubject(token) {
+  try {
+    const part = String(token).replace(/^Bearer\s+/i, '').split('.')[1];
+    if (!part || typeof atob !== 'function') return null;
+    const base64 = part.replace(/-/g, '+').replace(/_/g, '/');
+    const claims = JSON.parse(atob(base64 + '==='.slice((base64.length + 3) % 4)));
+    return claims && claims.sub ? String(claims.sub) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function byteLength(text) {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
+  }
+  return bytes;
+}
+
+const userId = (user) => (user && typeof user === 'object' && user.id != null ? String(user.id) : null);
 
 /** Flattens a CoreWatch event into the CRUD payload (payloadVar names of the map). */
 export function toCrudPayload(event, cfg) {
@@ -106,18 +140,24 @@ export function toCrudPayload(event, cfg) {
 }
 
 export function createHttpTransport(options = {}) {
-  const cfg = {
-    ...DEFAULTS,
-    ...options,
-  };
+  const cfg = { ...DEFAULTS };
+  Object.keys(options || {}).forEach((key) => {
+    if (options[key] !== undefined) cfg[key] = options[key];
+  });
+  // Without a valid limit the queue would grow for as long as there is no session.
+  if (!(cfg.maxQueue >= 0)) cfg.maxQueue = DEFAULTS.maxQueue;
   const endpoint = cfg.url || `${String(cfg.baseUrl || '').replace(/\/+$/, '')}${cfg.path}`;
 
   // Keep the native fetch: the breadcrumbs integration patches window.fetch after this runs.
   const nativeFetch = typeof fetch === 'function' ? fetch.bind(typeof window !== 'undefined' ? window : undefined) : null;
 
-  const queue = []; // { payload, attempts }
+  // { id, body, critical, attempts, owner, user, sending, leaving }
+  const queue = [];
   let timer = null;
   let sending = false;
+  let rejected = null; // { token, until }: the API answered 401/403 to this token
+  let lastOwner = null; // last known session identity and user; kept after a logout
+  let lastUser = null;
 
   function log(...args) {
     if (cfg.debug && typeof console !== 'undefined') {
@@ -127,12 +167,21 @@ export function createHttpTransport(options = {}) {
     }
   }
 
-  function headers() {
-    const out = { 'Content-Type': 'application/json' };
-    const authorization = cfg.authorization != null ? resolve(cfg.authorization) : getSessionAuthorization();
-    const context = resolve(cfg.context);
+  function currentToken() {
+    const token = cfg.authorization != null ? resolve(cfg.authorization) : getSessionAuthorization();
+    // A promise would be sent as "[object Promise]": wait for a real token.
+    return typeof token === 'string' && token ? token : null;
+  }
 
-    if (authorization) out.Authorization = String(authorization);
+  function identityOf(token) {
+    if (!token) return null;
+    const explicit = resolve(cfg.identity);
+    return explicit != null && explicit !== '' ? String(explicit) : tokenSubject(token);
+  }
+
+  function headers(token) {
+    const out = { 'Content-Type': 'application/json', Authorization: token };
+    const context = resolve(cfg.context);
     if (context) out.context = String(context);
     return out;
   }
@@ -145,75 +194,146 @@ export function createHttpTransport(options = {}) {
     }, delay);
   }
 
-  function post(item, keepalive) {
-    return nativeFetch(endpoint, {
-      method: 'POST',
-      headers: headers(),
-      body: JSON.stringify(item.payload),
-      keepalive: !!keepalive,
-      credentials: 'omit',
-    }).then((res) => {
-      if (res.ok) return 'ok';
-      // 4xx other than auth/rate limit will never succeed: drop.
-      if (res.status === 401 || res.status === 403 || res.status === 408 || res.status === 429 || res.status >= 500) return 'retry';
-      return 'drop';
-    }, () => 'retry');
+  function remove(item) {
+    const at = queue.indexOf(item);
+    if (at !== -1) queue.splice(at, 1);
+  }
+
+  function post(item, token, keepalive) {
+    try {
+      return nativeFetch(endpoint, {
+        method: 'POST',
+        headers: headers(token),
+        body: item.body,
+        keepalive: !!keepalive,
+        credentials: 'omit',
+      }).then((res) => {
+        if (res.ok) return 'ok';
+        if (res.status === 401 || res.status === 403) return 'auth';
+        // Any other 4xx except timeout/rate limit will never succeed: drop.
+        if (res.status === 408 || res.status === 429 || res.status >= 500) return 'retry';
+        return 'drop';
+      }, () => 'retry');
+    } catch (_) {
+      return Promise.resolve('retry');
+    }
+  }
+
+  /** The token to send with, or null when events have to wait for another one. */
+  function usableToken() {
+    const token = currentToken();
+    // Private endpoint: without a session token the POST would only 401.
+    if (!token) return null;
+    if (rejected && rejected.token === token && Date.now() < rejected.until) return null;
+    rejected = null;
+    return token;
+  }
+
+  /** Drops what was captured during another user's session: it must not travel with this token. */
+  function dropForeign(token) {
+    const owner = identityOf(token);
+    queue.slice().forEach((item) => {
+      const otherOwner = item.owner !== null && owner !== null && item.owner !== owner;
+      const otherUser = item.user !== null && lastUser !== null && item.user !== lastUser;
+      if (otherOwner || otherUser) {
+        remove(item);
+        log('dropped: captured in another session', item.id);
+      }
+    });
+  }
+
+  /** Applies the API's answer. The item may be gone already (sent twice, or evicted). */
+  function settle(item, status, token) {
+    if (status === 'ok' || status === 'drop') {
+      remove(item);
+      if (status === 'drop') log('dropped by API', item.id);
+    } else if (status === 'auth') {
+      rejected = { token, until: Date.now() + AUTH_PAUSE_MS };
+      log('token rejected; holding', queue.length, 'event(s) until it changes');
+    }
+  }
+
+  /** Page or app going away: sends everything at once. What fails stays queued. */
+  function flushNow(token) {
+    let budget = KEEPALIVE_BYTES;
+    // Errors first: they are the ones that must fit in the keepalive quota.
+    const pending = queue.filter((item) => !item.leaving);
+    const ordered = pending.filter((item) => item.critical).concat(pending.filter((item) => !item.critical));
+
+    return Promise.all(ordered.map((item) => {
+      const bytes = byteLength(item.body);
+      const keepalive = bytes <= budget;
+      if (keepalive) budget -= bytes;
+      item.leaving = true;
+      return post(item, token, keepalive).then((status) => {
+        item.leaving = false;
+        settle(item, status, token);
+      });
+    })).then(() => {
+      if (queue.length) schedule();
+    });
   }
 
   /**
    * Sends queued events one by one.
-   * @param {boolean} [keepalive] page is going away: fire everything without waiting.
+   * @param {boolean} [immediate] page is going away: fire everything without waiting.
    */
-  function flush(keepalive = false) {
-    if (!nativeFetch || !queue.length) return;
+  function flush(immediate = false) {
+    if (!nativeFetch || !queue.length) return undefined;
 
-    // Private endpoint: without a session token the POST would only 401. Hold events until login.
-    if (!headers().Authorization) {
-      log('no session token yet; holding', queue.length, 'event(s)');
-      if (!keepalive) schedule();
-      return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      schedule();
+      return undefined;
     }
 
-    if (keepalive) {
-      const sent = queue.splice(0, queue.length).map((item) => {
-        try {
-          return post(item, true);
-        } catch (_) {
-          return undefined;
-        }
-      });
-      return Promise.all(sent).then(() => undefined);
+    const token = usableToken();
+    if (!token) {
+      log('no valid session token yet; holding', queue.length, 'event(s)');
+      schedule();
+      return undefined;
     }
 
-    if (sending) return;
+    dropForeign(token);
+    if (immediate) return flushNow(token);
+    if (sending) return undefined;
+
+    const item = queue.find((candidate) => !candidate.leaving);
+    if (!item) return undefined;
+
     sending = true;
-
-    const item = queue[0];
-    let result;
-    try {
-      result = post(item, false);
-    } catch (err) {
-      result = Promise.resolve('retry');
-    }
-
-    result.then((status) => {
+    item.sending = true;
+    post(item, token, false).then((status) => {
       sending = false;
-      if (status === 'ok' || status === 'drop') {
-        queue.shift();
-        if (status === 'drop') log('dropped by API', item.payload.event_id);
-        if (queue.length) flush();
-        return;
-      }
+      item.sending = false;
+      settle(item, status, token);
 
-      item.attempts += 1;
-      if (item.attempts > cfg.maxRetries) {
-        queue.shift();
-        log('gave up after retries', item.payload.event_id);
-        if (queue.length) flush();
+      if (status === 'auth') {
+        schedule();
         return;
       }
-      schedule(cfg.retryBaseMs * 2 ** (item.attempts - 1));
+      if (status === 'retry' && queue.indexOf(item) !== -1) {
+        item.attempts += 1;
+        if (item.attempts <= cfg.maxRetries) {
+          schedule(cfg.retryBaseMs * 2 ** (item.attempts - 1));
+          return;
+        }
+        remove(item);
+        log('gave up after retries', item.id);
+      }
+      if (queue.length) flush();
     });
+    return undefined;
+  }
+
+  /** Makes room without touching what is being sent: oldest non-error first, then the oldest. */
+  function trim() {
+    while (queue.length > cfg.maxQueue) {
+      const idle = queue.filter((item) => !item.sending && !item.leaving);
+      const victim = idle.find((item) => !item.critical) || idle[0];
+      if (!victim) return;
+      remove(victim);
+      log('queue full; dropped', victim.id);
+    }
   }
 
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -229,12 +349,26 @@ export function createHttpTransport(options = {}) {
     name: 'http',
     send(event) {
       if (!nativeFetch) return;
+      const payload = toCrudPayload(event, cfg);
+      lastOwner = identityOf(currentToken()) || lastOwner;
+      lastUser = userId(event.user) || lastUser;
       queue.push({
-        payload: toCrudPayload(event, cfg),
+        id: payload.event_id,
+        body: JSON.stringify(payload),
+        critical: event.level === 'error' || event.level === 'fatal',
         attempts: 0,
+        // Null only before the first login of this page: those go with whoever signs in.
+        owner: lastOwner,
+        user: lastUser,
+        sending: false,
+        leaving: false,
       });
-      while (queue.length > cfg.maxQueue) queue.shift();
+      trim();
       schedule();
+    },
+    /** Called by the client on setUser(). */
+    setUser(user) {
+      lastUser = userId(user) || lastUser;
     },
     flush,
   };

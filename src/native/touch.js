@@ -1,6 +1,7 @@
 /**
  * Touch breadcrumbs: describes what the user tapped using the closest
- * accessibilityLabel / testID / nativeID, or the component name.
+ * testID / nativeID, or the component name. Accessibility labels are not read:
+ * they repeat what is on screen (names, balances, the digits of a PIN pad).
  *
  * React Native does not expose the touched element publicly, so this reads the
  * event's fiber (`_targetInst`, the same approach other SDKs use). It is best
@@ -8,8 +9,10 @@
  * not recorded.
  */
 
+import { maskDigits } from '../core/scrub.js';
+
 const MAX_DEPTH = 20;
-const LABEL_PROPS = ['accessibilityLabel', 'aria-label', 'testID', 'nativeID'];
+const LABEL_PROPS = ['testID', 'nativeID'];
 // Internal host/wrapper names that say nothing about what was tapped.
 const SKIP_NAMES = /^(RCT|Animated|View|Text|TouchableHighlight|TouchableOpacity|TouchableWithoutFeedback|Pressable|ScrollView|AndroidHorizontalScrollContentView)$/;
 
@@ -30,7 +33,7 @@ export function describeTouchTarget(event) {
     if (!label) {
       for (const key of LABEL_PROPS) {
         if (typeof props[key] === 'string' && props[key]) {
-          label = props[key];
+          label = maskDigits(props[key].slice(0, 80));
           break;
         }
       }

@@ -14,6 +14,8 @@ export interface Breadcrumb {
 export interface Transport {
   name: string;
   send: (event: CoreWatchEvent) => void;
+  /** Called when the app calls setUser(), so queued events are not mixed between users. */
+  setUser?: (user: unknown) => void;
   /** Send queued events now (`immediate` = do not wait for timers). */
   flush?: (immediate?: boolean) => void | Promise<void>;
 }
@@ -67,10 +69,12 @@ export interface InitConfig {
   environment?: string;
   release?: string | null;
   maxBreadcrumbs?: number;
+  /** Fraction of warning/info/debug events kept. Errors and fatals are always kept. */
   sampleRate?: number;
   ignoreErrors?: Array<string | RegExp>;
   denyKeys?: string[];
   sanitize?: boolean;
+  /** Runs after scrubbing; its result is scrubbed again. */
   beforeSend?: (event: CoreWatchEvent) => CoreWatchEvent | null;
   user?: unknown;
   transports?: Transport[];
@@ -109,7 +113,7 @@ export function setUser(user: unknown): void;
 export function setTag(key: string, value: unknown): void;
 export function setExtra(key: string, value: unknown): void;
 
-/** Keys whose values are replaced by "[Filtered]" (lower-case substring match). */
+/** Keys whose values are replaced by "[Filtered]" (substring match, ignoring case, accents and separators). */
 export const DEFAULT_DENY_KEYS: string[];
 
 export const logger: {
@@ -136,6 +140,8 @@ export function createHttpTransport(options?: {
   url?: string;
   /** Authorization header. Default: session token from localStorage (accessToken or Cognito). */
   authorization?: Resolvable<string>;
+  /** Who the token belongs to. Default: its `sub` claim. Set it when the token is not a JWT. */
+  identity?: Resolvable<string>;
   /** `context` header, only sent when present (REACT_APP_API_CONTEXT / VITE_CONTEXT). */
   context?: Resolvable<string>;
   /** 'web' | 'ios' | 'android'. Default 'web'. */
