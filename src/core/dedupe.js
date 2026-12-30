@@ -12,6 +12,8 @@ const MAX_WINDOW_MS = 600000;
 const MAX_VARIANTS = 5;
 // A word with a digit is an id, a date, an amount or a token: it does not make another event.
 const ID_RE = /[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*/g;
+// Fields whose number says what failed: a 403 and a 500 are different events.
+const RESULT_KEY_RE = /^(?:(?:http|response)?status(?:code)?|(?:error|err)?code)$/i;
 
 /** Short hash of the capture's own extra data, without its ids; bounded so big objects stay cheap. */
 function hashExtra(extra) {
@@ -20,17 +22,21 @@ function hashExtra(extra) {
   const add = (text) => {
     for (let i = 0; i < text.length && i < 256; i += 1) hash = (hash * 33 + text.charCodeAt(i)) % 4294967296;
   };
-  const walk = (value, depth) => {
+  const walk = (value, depth, key) => {
     nodes += 1;
     if (nodes > 200) return;
     if (value === null || typeof value !== 'object') {
-      add(`${typeof value}:${typeof value === 'number' ? '#' : String(value).slice(0, 256).replace(ID_RE, '#')};`);
+      const text = String(value).slice(0, 256);
+      const isResult = key !== undefined && RESULT_KEY_RE.test(key.slice(0, 32).replace(/[_-]/g, ''));
+      // Same text for 403 and "403".
+      if (isResult) add(`result:${text};`);
+      else add(`${typeof value}:${typeof value === 'number' ? '#' : text.replace(ID_RE, '#')};`);
       return;
     }
     if (depth > 3) return;
-    Object.keys(value).forEach((key) => {
-      add(`${key.slice(0, 256).replace(ID_RE, '#')}=`);
-      walk(value[key], depth + 1);
+    Object.keys(value).forEach((name) => {
+      add(`${name.slice(0, 256).replace(ID_RE, '#')}=`);
+      walk(value[name], depth + 1, name);
     });
   };
   try {

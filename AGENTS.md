@@ -55,7 +55,7 @@ docs/                      User documentation.
 2. `buildEvent()` merges error/message + config (project, release, environment) + scope snapshot + extra + `getContext()` from the platform.
 3. `ignoreErrors` (substring or RegExp on `event.message`).
 4. `sampleRate`; never applied to `error` or `fatal`.
-5. Dedupe (level + type + value + message + top 3 frames + the capture's own extra without its ids, or the same Error object). Repeats are counted and reported once in `extra.repeated`.
+5. Dedupe (level + type + value + message + top 3 frames + the capture's own extra without its ids but with `status`/`code` values, or the same Error object). Repeats are counted and reported once in `extra.repeated`.
 6. `sanitizeEvent`: `message`, `exception`, `context`, `user`, `extra`, `tags`, `breadcrumbs`. `user.id` and `user.username` are kept.
 7. `beforeSend(event)`; returning `null` drops it. Its result is scrubbed again.
 8. Dispatch to every transport; transport errors are swallowed.

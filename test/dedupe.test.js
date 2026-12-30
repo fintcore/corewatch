@@ -51,6 +51,30 @@ describe('createDeduper', () => {
     expect(failed(1, '/cards')).toBe(false); // another endpoint is another event
   });
 
+  it('keeps events whose status or code differ, even with other ids', () => {
+    const cases = [
+      (value) => ({ status: value }),
+      (value) => ({ code: `E${value}` }),
+      (value) => ({ response: { status_code: String(value) } }),
+      (value) => ({ httpStatus: value }),
+      (value) => ({ errorCode: value }),
+    ];
+    cases.forEach((extra) => {
+      const dedupe = createDeduper();
+      const failed = (value, id) => dedupe.isDuplicate(event('Request failed'), { extra: { id, ...extra(value) } });
+      expect(failed(403, 1)).toBe(false);
+      expect(failed(500, 2)).toBe(false);
+      expect(failed(403, 3)).toBe(true);
+      expect(failed(500, 4)).toBe(true);
+    });
+  });
+
+  it('still ignores the numbers of other fields that end in code or status', () => {
+    const dedupe = createDeduper();
+    expect(dedupe.isDuplicate(event('x'), { extra: { zipCode: 11000, orderStatus: 1 } })).toBe(false);
+    expect(dedupe.isDuplicate(event('x'), { extra: { zipCode: 44100, orderStatus: 2 } })).toBe(true);
+  });
+
   describe('window', () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
