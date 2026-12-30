@@ -77,9 +77,11 @@ An event is a repeat when, within 60 seconds, another one had the same level, ty
 { "occurrences": 12, "firstEventId": "19b5...", "firstSeen": "2026-12-29T10:00:00.000Z", "lastSeen": "2026-12-29T10:00:41.000Z" }
 ```
 
-While the same error keeps repeating, each window lasts twice as long as the one before: 1, 2, 4 and 8 minutes, then 10. An error in a loop sends about 7 events in its first 10 minutes and 2 every 10 minutes after that. The window goes back to 60 seconds after a quiet period as long as the last window.
+The ids inside `extra` are not compared: numbers, dates and any word with a digit count as equal, so the same `403` for 30 different clients is one event plus its total. Only the first event keeps its `extra`. Different words, such as another endpoint, make another event.
 
-An event whose `extra` changes every time is sent at most 10 times per window; the rest are counted.
+While the same error keeps coming back, each window lasts twice as long as the one before: 1, 2, 4 and 8 minutes, then 10. An error in a loop sends about 7 events in its first 10 minutes and 2 every 10 minutes after that. The window goes back to 60 seconds after 10 minutes without the error.
+
+An event whose `extra` still changes every time is sent at most 5 times per window; the rest are counted.
 
 ## Scope
 

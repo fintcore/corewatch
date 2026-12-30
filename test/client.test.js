@@ -160,12 +160,12 @@ describe('createClient', () => {
     expect(sent.map((e) => e.level)).toEqual(['error', 'fatal']);
   });
 
-  it('keeps equal messages with different extra', () => {
+  it('keeps equal messages with different extra, whatever their ids', () => {
     const { client, sent } = setup();
     client.captureMessage('Payment failed', 'error', { order: 1 });
     client.captureMessage('Payment failed', 'error', { order: 2 });
-    client.captureMessage('Payment failed', 'error', { order: 2 });
-    expect(sent.map((e) => e.extra.order)).toEqual([1, 2]);
+    client.captureMessage('Payment failed', 'error', { order: 2, step: 'confirm' });
+    expect(sent.map((e) => e.extra)).toEqual([{ order: 1 }, { order: 2, step: 'confirm' }]);
   });
 
   it('reports how many times an event was repeated', async () => {

@@ -38,8 +38,17 @@ describe('createDeduper', () => {
 
   it('limits the variants of one event with ever-changing extra', () => {
     const dedupe = createDeduper();
-    const results = Array.from({ length: 50 }, (_, i) => dedupe.isDuplicate(event('x'), { extra: { i } }));
-    expect(results.filter((duplicate) => !duplicate)).toHaveLength(10);
+    const results = Array.from({ length: 26 }, (_, i) => dedupe.isDuplicate(event('x'), { extra: { step: String.fromCharCode(97 + i) } }));
+    expect(results.filter((duplicate) => !duplicate)).toHaveLength(5);
+  });
+
+  it('groups the same event when only the ids of its extra change', () => {
+    const dedupe = createDeduper();
+    const failed = (id, path = '/clients') => dedupe.isDuplicate(event('403'), {
+      extra: { id, url: `${path}/${id}/balance`, request: `a${id}f-9b2c`, at: new Date(1798600000000 + id).toISOString(), byId: { [`k${id}`]: id } },
+    });
+    expect(Array.from({ length: 30 }, (_, i) => failed(5000 + i)).filter((duplicate) => !duplicate)).toHaveLength(1);
+    expect(failed(1, '/cards')).toBe(false); // another endpoint is another event
   });
 
   describe('window', () => {
@@ -79,6 +88,22 @@ describe('createDeduper', () => {
       reports = 0;
       loop(1);
       expect([sent, reports]).toEqual([1, 1]);
+    });
+
+    it('waits longer too when the event comes back after each window', () => {
+      const onRepeat = vi.fn();
+      const dedupe = createDeduper({ onRepeat });
+      let sent = 0;
+      for (let i = 0; i < 30; i += 1) { // every 2 minutes for an hour
+        if (!dedupe.isDuplicate(event('x'))) sent += 1;
+        vi.advanceTimersByTime(2 * 60000);
+      }
+      expect(sent + onRepeat.mock.calls.length).toBeLessThanOrEqual(15);
+
+      vi.advanceTimersByTime(20 * 60000); // quiet: back to one minute
+      expect(dedupe.isDuplicate(event('x'))).toBe(false);
+      vi.advanceTimersByTime(61000);
+      expect(dedupe.isDuplicate(event('x'))).toBe(false);
     });
 
     it('counts every repeat exactly once', () => {

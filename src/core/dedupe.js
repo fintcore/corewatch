@@ -2,16 +2,18 @@
  * Collapses repeated events (an error thrown inside a render loop, or the same
  * rejection bubbling twice). The first one is sent; the rest of the window is
  * counted and reported once through `onRepeat`, so nothing disappears silently.
- * While the same event keeps repeating, each window lasts twice as long as the last.
+ * While the same event keeps coming back, each window lasts twice as long as the last.
  */
 
 const RING_SIZE = 30;
 const WINDOW_MS = 60000;
 const MAX_WINDOW_MS = 600000;
 // The same event with ever-changing extra data (a counter, a date) must not flood the transports.
-const MAX_VARIANTS = 10;
+const MAX_VARIANTS = 5;
+// A word with a digit is an id, a date, an amount or a token: it does not make another event.
+const ID_RE = /[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*/g;
 
-/** Short hash of the capture's own extra data; bounded so big objects stay cheap. */
+/** Short hash of the capture's own extra data, without its ids; bounded so big objects stay cheap. */
 function hashExtra(extra) {
   let hash = 5381;
   let nodes = 0;
@@ -22,12 +24,12 @@ function hashExtra(extra) {
     nodes += 1;
     if (nodes > 200) return;
     if (value === null || typeof value !== 'object') {
-      add(`${typeof value}:${String(value)};`);
+      add(`${typeof value}:${typeof value === 'number' ? '#' : String(value).slice(0, 256).replace(ID_RE, '#')};`);
       return;
     }
     if (depth > 3) return;
     Object.keys(value).forEach((key) => {
-      add(`${key}=`);
+      add(`${key.slice(0, 256).replace(ID_RE, '#')}=`);
       walk(value[key], depth + 1);
     });
   };
@@ -48,7 +50,7 @@ function hashExtra(extra) {
  */
 export function createDeduper({ windowMs = WINDOW_MS, maxWindowMs = MAX_WINDOW_MS, onRepeat } = {}) {
   const entries = new Map(); // key -> { base, windowMs, firstEventId, firstAt, lastAt, count, last }
-  const streaks = new Map(); // base -> { windowMs, closedAt }: its last window had repeats
+  const streaks = new Map(); // base -> { windowMs, lastAt }: its last closed window
   const reported = new WeakMap(); // Error object -> key
   let timer = null;
 
@@ -63,11 +65,11 @@ export function createDeduper({ windowMs = WINDOW_MS, maxWindowMs = MAX_WINDOW_M
 
   const expired = (entry, now) => now < entry.firstAt || now - entry.firstAt >= entry.windowMs;
 
-  /** Longer each time the event comes back soon after a window with repeats. */
+  /** Longer each time the event comes back; the first one again after `maxWindowMs` without it. */
   function nextWindow(base, now) {
     const streak = streaks.get(base);
     if (!streak) return windowMs;
-    if (now >= streak.closedAt && now - streak.closedAt < streak.windowMs) return Math.min(streak.windowMs * 2, Math.max(windowMs, maxWindowMs));
+    if (now >= streak.lastAt && now - streak.lastAt < maxWindowMs) return Math.min(streak.windowMs * 2, Math.max(windowMs, maxWindowMs));
     streaks.delete(base);
     return windowMs;
   }
@@ -75,13 +77,13 @@ export function createDeduper({ windowMs = WINDOW_MS, maxWindowMs = MAX_WINDOW_M
   function close(key) {
     const entry = entries.get(key);
     entries.delete(key);
-    if (!entry || !entry.count) return;
-    const now = Date.now();
-    if (expired(entry, now)) {
+    if (!entry) return;
+    if (expired(entry, Date.now())) {
       streaks.delete(entry.base);
-      streaks.set(entry.base, { windowMs: entry.windowMs, closedAt: Math.min(entry.firstAt + entry.windowMs, now) });
+      streaks.set(entry.base, { windowMs: entry.windowMs, lastAt: entry.lastAt });
       if (streaks.size > RING_SIZE) streaks.delete(streaks.keys().next().value);
     }
+    if (!entry.count) return;
     if (typeof onRepeat !== 'function') return;
     onRepeat(entry.last, {
       occurrences: entry.count + 1,
